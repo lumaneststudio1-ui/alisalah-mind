@@ -7,7 +7,13 @@ import com.alisalah.mind.data.ai.AiOutcome
 import com.alisalah.mind.data.ai.AiProviderFactory
 import com.alisalah.mind.data.ai.AttachmentKind
 import com.alisalah.mind.data.ai.GeminiEmbeddingClient
+import com.alisalah.mind.data.ai.GeminiProvider
 import com.alisalah.mind.data.ai.InlineAttachment
+import com.alisalah.mind.data.agent.AgentToolExecutor
+import com.alisalah.mind.data.agent.AgentToolRegistry
+import com.alisalah.mind.data.agent.MindAccessibilityService
+import com.alisalah.mind.data.local.ProviderType
+import com.alisalah.mind.data.mcp.McpJsonCodec
 import com.alisalah.mind.data.local.CitedSource
 import com.alisalah.mind.data.ingest.FileIngestHelper
 import com.alisalah.mind.data.ingest.WebArticleExtractor
@@ -871,7 +877,8 @@ class MindRepository(
         skipUserInsert: Boolean = false,
         attachments: List<InlineAttachmentPreview> = emptyList(),
         onSourcesReady: (List<CitedSource>) -> Unit,
-        onStreamText: (String) -> Unit
+        onStreamText: (String) -> Unit,
+        onAgentStatus: (String?) -> Unit = {}
     ) = withContext(Dispatchers.IO) {
         val rawQuestion = question.trim()
         val effectiveQuestion = rawQuestion.ifBlank {
@@ -1083,14 +1090,19 @@ class MindRepository(
             return@withContext
         }
 
-        // 5) Real-time SSE Streaming
+        // 5) Autonomous Agent Loop (Gemini Function Calling + Google Search + Auto-Memory + MCP + Screen) + streaming fallback
         val provider = AiProviderFactory.createActive(settings)
         val systemInstruction = RagPromptBuilder.buildSystemInstruction(
             assistantName = settings.assistantName,
             strictMode = strictMode,
             customInstructions = settings.customInstructions,
             nikoEnabled = settings.nikoEnabled
-        )
+        ) + if (settings.agentModeEnabled && settings.providerType == ProviderType.GEMINI) {
+            "\n\nأنت الآن في وضع الوكيل الذاتي المتقدم (Autonomous Agent):\n" +
+                "- عند مشاركة المستخدم معلومة شخصية جديدة أو تصحيح، استدعِ save_memory تلقائياً فوراً دون أن تنتظر منه الطلب.\n" +
+                "- يمكنك البحث في ذاكرتك (search_memory)، فهرس ملفات الهاتف وقراءتها (search_phone_files / read_phone_file)، فحص حالة الجهاز والإشعارات وجهات الاتصال، قراءة الشاشة الحالية (إن كانت مفعّلة)، واستدعاء أدوات MCP المتاحة.\n" +
+                "- عند حاجة المستخدم لإرسال واتساب أو SMS أو اتصال أو منبه أو موعد، استدعِ prepare_phone_action لتظهر له بطاقة تأكيد."
+        } else ""
         val userPrompt = RagPromptBuilder.buildUserPrompt(
             question = cleanQuestion,
             retrieved = retrieved,
@@ -1098,18 +1110,110 @@ class MindRepository(
             strictMode = strictMode,
             nikoContext = nikoContext
         )
+        val request = AiAnswerRequest(systemInstruction, userPrompt, inlineAttachments)
 
         val accumulated = StringBuilder()
-        when (val res = provider.streamAnswer(AiAnswerRequest(systemInstruction, userPrompt, inlineAttachments)) { delta ->
+        var finalOutcome: AiOutcome<String>? = null
+
+        if (settings.agentModeEnabled && provider is GeminiProvider) {
+            val mcpServers = McpJsonCodec.deserialize(settings.mcpServersJson).filter { it.enabled }
+            val mcpTools = mcpServers.flatMap { it.cachedTools }
+            val a11yEnabled = MindAccessibilityService.isEnabled(context)
+            val executor = AgentToolExecutor(context, dao, this@MindRepository, settings, mcpServers, mcpTools)
+
+            var includeSearch = !strictMode && settings.agentGoogleSearchEnabled
+            val historySteps = org.json.JSONArray().put(provider.buildInitialUserInputStep(request))
+            val actionBlocks = mutableListOf<String>()
+            val usedTools = mutableListOf<String>()
+            var loopError: String? = null
+
+            for (turn in 0 until 6) {
+                val tools = AgentToolRegistry.buildToolsJson(
+                    settings = settings,
+                    strictMode = strictMode,
+                    includeGoogleSearch = includeSearch,
+                    accessibilityEnabled = a11yEnabled,
+                    mcpTools = mcpTools
+                )
+                onAgentStatus(if (turn == 0) "يفكّر ويختار الأدوات..." else "يحلّل نتائج الأدوات...")
+                var res = provider.runAgentTurn(systemInstruction, historySteps, tools)
+                if (res is AiOutcome.Error && includeSearch && res.messageAr.contains("(400)")) {
+                    includeSearch = false
+                    val retryTools = AgentToolRegistry.buildToolsJson(settings, strictMode, false, a11yEnabled, mcpTools)
+                    res = provider.runAgentTurn(systemInstruction, historySteps, retryTools)
+                }
+                when (res) {
+                    is AiOutcome.Error -> {
+                        loopError = res.messageAr
+                        break
+                    }
+                    is AiOutcome.Success -> {
+                        val turnRes = res.value
+                        if (turnRes.usedGoogleSearch) usedTools.add("google_search")
+                        for (i in 0 until turnRes.stepsArray.length()) {
+                            historySteps.put(turnRes.stepsArray.get(i))
+                        }
+                        if (turnRes.functionCalls.isEmpty()) {
+                            val finalText = turnRes.outputText.orEmpty().trim()
+                            if (finalText.isNotEmpty() || actionBlocks.isNotEmpty()) {
+                                val combined = buildString {
+                                    if (finalText.isNotEmpty()) append(finalText)
+                                    if (actionBlocks.isNotEmpty()) {
+                                        if (isNotEmpty()) append("\n\n")
+                                        append(actionBlocks.joinToString("\n\n"))
+                                    }
+                                }.trim()
+                                onStreamText(combined)
+                                finalOutcome = AiOutcome.Success(combined)
+                            }
+                            break
+                        }
+                        for (fc in turnRes.functionCalls) {
+                            onAgentStatus(AgentToolRegistry.statusLabelAr(fc.name, mcpTools))
+                            usedTools.add(fc.name)
+                            val toolOut = executor.execute(fc.name, fc.arguments)
+                            toolOut.generatedActionJson?.let(actionBlocks::add)
+                            historySteps.put(
+                                org.json.JSONObject()
+                                    .put("type", "function_result")
+                                    .put("name", fc.name)
+                                    .put("call_id", fc.id)
+                                    .put(
+                                        "result",
+                                        org.json.JSONArray().put(
+                                            org.json.JSONObject()
+                                                .put("type", "text")
+                                                .put("text", toolOut.outputText)
+                                        )
+                                    )
+                            )
+                        }
+                    }
+                }
+            }
+            onAgentStatus(null)
+            if (finalOutcome == null && loopError != null && usedTools.isEmpty()) {
+                finalOutcome = provider.streamAnswer(request) { delta ->
+                    accumulated.append(delta)
+                    onStreamText(accumulated.toString())
+                }
+            } else if (finalOutcome == null) {
+                finalOutcome = AiOutcome.Error(loopError ?: "انتهت خطوات الوكيل دون إجابة نهائية")
+            }
+        }
+
+        val resolvedOutcome = finalOutcome ?: provider.streamAnswer(request) { delta ->
             accumulated.append(delta)
             onStreamText(accumulated.toString())
-        }) {
+        }
+
+        when (resolvedOutcome) {
             is AiOutcome.Success -> {
                 dao.insertMessage(
                     ChatMessageEntity(
                         sessionId = sessionId,
                         role = MessageRole.ASSISTANT,
-                        content = res.value,
+                        content = resolvedOutcome.value,
                         sourcesJson = sourcesJson,
                         providerUsed = provider.displayNameAr,
                         modelUsed = provider.modelName,
@@ -1122,7 +1226,7 @@ class MindRepository(
                 val fallback = RagPromptBuilder.buildOfflineFallbackAnswer(
                     question = cleanQuestion,
                     sources = citedSources,
-                    reasonAr = res.messageAr
+                    reasonAr = resolvedOutcome.messageAr
                 )
                 dao.insertMessage(
                     ChatMessageEntity(

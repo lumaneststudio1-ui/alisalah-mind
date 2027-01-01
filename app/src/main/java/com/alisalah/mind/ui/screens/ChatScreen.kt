@@ -116,6 +116,7 @@ fun ChatScreen(
     isVoiceRunning: Boolean,
     streamingText: String,
     streamingSources: List<CitedSource>,
+    agentStatusText: String? = null,
     pendingAttachments: List<InlineAttachmentPreview>,
     onOpenDrawer: () -> Unit,
     onSelectCollectionFilter: (Long?) -> Unit,
@@ -513,6 +514,7 @@ fun ChatScreen(
                         StreamingReplyRow(
                             text = streamingText,
                             sources = streamingSources,
+                            agentStatusText = agentStatusText,
                             onOpenSource = onOpenSource,
                             onShowSources = { openedSourcesList = streamingSources }
                         )
@@ -800,6 +802,7 @@ private fun ChatMessageRow(
 private fun StreamingReplyRow(
     text: String,
     sources: List<CitedSource>,
+    agentStatusText: String? = null,
     onOpenSource: (Long) -> Unit,
     onShowSources: () -> Unit
 ) {
@@ -809,7 +812,7 @@ private fun StreamingReplyRow(
                 GalaxyAiBadge(size = 18.dp, animating = true)
                 Spacer(Modifier.width(10.dp))
                 Text(
-                    text = "جارٍ التفكير...",
+                    text = agentStatusText?.takeIf { it.isNotBlank() } ?: "جارٍ التفكير...",
                     style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )

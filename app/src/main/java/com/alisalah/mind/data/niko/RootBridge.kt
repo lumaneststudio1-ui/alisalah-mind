@@ -115,4 +115,65 @@ object RootBridge {
         }
         Result.success(entries)
     }
+
+    /**
+     * Safely reads up to [maxBytes] of text from a user-storage file, blocking sensitive paths/content.
+     */
+    suspend fun readSafeFileText(
+        filePath: String,
+        maxBytes: Int = 12_000,
+        useRootIfNeeded: Boolean = false
+    ): Result<String> = withContext(Dispatchers.IO) {
+        val cleanPath = when {
+            filePath.trim().startsWith("/sdcard/") -> "/storage/emulated/0/" + filePath.trim().removePrefix("/sdcard/")
+            else -> filePath.trim()
+        }
+        val name = File(cleanPath).name
+        if (!PrivacyGuard.isSafeRootScanPath(cleanPath) || !PrivacyGuard.isSafeCatalogEntry(cleanPath, name)) {
+            return@withContext Result.failure(SecurityException("تم حظر قراءة هذا المسار لحماية الخصوصية والأمان."))
+        }
+        val direct = runCatching {
+            val f = File(cleanPath)
+            if (f.exists() && f.isFile && f.canRead()) {
+                f.inputStream().use { ins ->
+                    val buf = ByteArray(maxBytes.coerceIn(512, 32_000))
+                    val read = ins.read(buf)
+                    if (read > 0) String(buf, 0, read, Charsets.UTF_8) else ""
+                }
+            } else null
+        }.getOrNull()
+
+        val content = direct ?: if (useRootIfNeeded) {
+            val esc = cleanPath.replace("'", "'\\''")
+            val (code, out) = execSu("head -c ${maxBytes.coerceIn(512, 32_000)} '$esc'")
+            if (code == 0) out else null
+        } else null
+
+        if (content.isNullOrBlank()) {
+            return@withContext Result.failure(IllegalStateException("تعذر قراءة الملف أو أنه فارغ (تأكد من المسار أو فعّل الروت)."))
+        }
+        if (PrivacyGuard.containsSensitiveSecret(content)) {
+            return@withContext Result.failure(SecurityException("يحتوي الملف على بيانات حساسة (OTP/كلمات سر) لذلك تم حجبه."))
+        }
+        Result.success(content)
+    }
+
+    /**
+     * Executes an allowlisted read-only diagnostic shell command via root.
+     */
+    suspend fun runReadOnlyCommand(rawCommand: String): Result<String> = withContext(Dispatchers.IO) {
+        when (val check = com.alisalah.mind.data.agent.ShellCommandGuard.validateReadOnly(rawCommand)) {
+            is com.alisalah.mind.data.agent.ShellCommandGuard.Validation.Blocked ->
+                Result.failure(SecurityException(check.reasonAr))
+            is com.alisalah.mind.data.agent.ShellCommandGuard.Validation.Allowed -> {
+                val (code, out) = execSu(check.cleanCommand)
+                val trimmed = out.take(6_000)
+                if (code == 0 || trimmed.isNotBlank()) {
+                    Result.success(trimmed.ifBlank { "(لا توجد مخرجات)" })
+                } else {
+                    Result.failure(IllegalStateException("تعذر تنفيذ الأمر (exit=$code) — تحقق من صلاحية الروت."))
+                }
+            }
+        }
+    }
 }

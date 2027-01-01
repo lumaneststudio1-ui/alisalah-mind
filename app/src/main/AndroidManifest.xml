@@ -125,6 +125,19 @@
             </intent-filter>
         </service>
 
+        <service
+            android:name=".data.agent.MindAccessibilityService"
+            android:exported="true"
+            android:label="@string/accessibility_service_label"
+            android:permission="android.permission.BIND_ACCESSIBILITY_SERVICE">
+            <intent-filter>
+                <action android:name="android.accessibilityservice.AccessibilityService" />
+            </intent-filter>
+            <meta-data
+                android:name="android.accessibilityservice"
+                android:resource="@xml/mind_accessibility_service" />
+        </service>
+
         <receiver
             android:name=".data.niko.NikoBootReceiver"
             android:exported="true">

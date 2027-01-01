@@ -13,6 +13,19 @@ import java.io.InputStreamReader
 import java.net.HttpURLConnection
 import java.net.URL
 
+data class AgentFunctionCall(
+    val id: String,
+    val name: String,
+    val arguments: JSONObject
+)
+
+data class AgentTurnResponse(
+    val stepsArray: JSONArray,
+    val functionCalls: List<AgentFunctionCall>,
+    val outputText: String?,
+    val usedGoogleSearch: Boolean
+)
+
 class GeminiProvider(
     private val apiKey: String,
     override val modelName: String
@@ -275,6 +288,58 @@ class GeminiProvider(
                         fallbackTitle = fileName.substringBeforeLast('.')
                     )
                 )
+            }
+        }
+    }
+
+    fun buildInitialUserInputStep(request: AiAnswerRequest): JSONObject {
+        val raw = buildRequestInput(request)
+        val content = if (raw is JSONArray) raw else JSONArray().put(
+            JSONObject().put("type", "text").put("text", raw.toString())
+        )
+        return JSONObject()
+            .put("type", "user_input")
+            .put("content", content)
+    }
+
+    suspend fun runAgentTurn(
+        systemInstruction: String,
+        historySteps: JSONArray,
+        tools: JSONArray,
+        readTimeoutMs: Int = 65_000
+    ): AiOutcome<AgentTurnResponse> = withContext(Dispatchers.IO) {
+        if (apiKey.isBlank()) {
+            return@withContext AiOutcome.Error("مفتاح Gemini API غير مضاف")
+        }
+        val payload = JSONObject().apply {
+            put("model", modelName)
+            put("store", false)
+            if (systemInstruction.isNotBlank()) put("system_instruction", systemInstruction)
+            put("input", historySteps)
+            if (tools.length() > 0) put("tools", tools)
+        }
+        when (val res = postInteraction(payload, readTimeoutMs = readTimeoutMs)) {
+            is AiOutcome.Error -> res
+            is AiOutcome.Success -> {
+                val root = runCatching { JSONObject(res.value) }.getOrNull()
+                    ?: return@withContext AiOutcome.Error("استجابة غير صالحة من Gemini")
+                val steps = root.optJSONArray("steps") ?: JSONArray()
+                val calls = mutableListOf<AgentFunctionCall>()
+                var usedSearch = false
+                for (i in 0 until steps.length()) {
+                    val step = steps.optJSONObject(i) ?: continue
+                    when (step.optString("type")) {
+                        "function_call" -> {
+                            val id = step.optString("id", "fc_$i")
+                            val name = step.optString("name", "")
+                            val args = step.optJSONObject("arguments") ?: JSONObject()
+                            if (name.isNotBlank()) calls.add(AgentFunctionCall(id, name, args))
+                        }
+                        "google_search_call", "google_search_result" -> usedSearch = true
+                    }
+                }
+                val outText = GeminiResponseParser.extractOutputText(res.value)
+                AiOutcome.Success(AgentTurnResponse(steps, calls, outText, usedSearch))
             }
         }
     }

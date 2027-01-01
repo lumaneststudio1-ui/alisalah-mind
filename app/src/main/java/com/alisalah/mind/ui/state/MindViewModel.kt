@@ -9,6 +9,10 @@ import com.alisalah.mind.data.ai.AiOutcome
 import com.alisalah.mind.data.ai.AiProviderFactory
 import com.alisalah.mind.data.ai.GeminiTtsClient
 import com.alisalah.mind.data.local.VoiceEngine
+import com.alisalah.mind.data.mcp.McpClient
+import com.alisalah.mind.data.mcp.McpJsonCodec
+import com.alisalah.mind.data.mcp.McpServerConfig
+import java.util.UUID
 import java.util.concurrent.atomic.AtomicBoolean
 import com.alisalah.mind.data.backup.BackupManager
 import com.alisalah.mind.data.local.AppSettingsState
@@ -80,6 +84,12 @@ class MindViewModel(application: Application) : AndroidViewModel(application) {
 
     private val _streamingSources = MutableStateFlow<List<CitedSource>>(emptyList())
     val streamingSources: StateFlow<List<CitedSource>> = _streamingSources.asStateFlow()
+
+    private val _agentStatusText = MutableStateFlow<String?>(null)
+    val agentStatusText: StateFlow<String?> = _agentStatusText.asStateFlow()
+
+    private val _mcpServers = MutableStateFlow(McpJsonCodec.deserialize(_settings.value.mcpServersJson))
+    val mcpServers: StateFlow<List<McpServerConfig>> = _mcpServers.asStateFlow()
 
     private val _pendingAttachments = MutableStateFlow<List<InlineAttachmentPreview>>(emptyList())
     val pendingAttachments: StateFlow<List<InlineAttachmentPreview>> = _pendingAttachments.asStateFlow()
@@ -301,6 +311,7 @@ class MindViewModel(application: Application) : AndroidViewModel(application) {
         _isSending.value = false
         _streamingText.value = ""
         _streamingSources.value = emptyList()
+        _agentStatusText.value = null
     }
 
     fun attachChatUris(uris: List<Uri>) {
@@ -353,12 +364,14 @@ class MindViewModel(application: Application) : AndroidViewModel(application) {
                     skipUserInsert = skipUserInsert,
                     attachments = attachmentsToSend,
                     onSourcesReady = { srcs -> _streamingSources.value = srcs },
-                    onStreamText = { text -> _streamingText.value = text }
+                    onStreamText = { text -> _streamingText.value = text },
+                    onAgentStatus = { status -> _agentStatusText.value = status }
                 )
             } finally {
                 _isSending.value = false
                 _streamingText.value = ""
                 _streamingSources.value = emptyList()
+                _agentStatusText.value = null
                 activeSendJob = null
             }
         }
@@ -777,6 +790,61 @@ class MindViewModel(application: Application) : AndroidViewModel(application) {
                 )
             } finally { _isBusy.value = false }
         }
+    }
+
+    fun addOrUpdateMcpServer(name: String, url: String, authToken: String) {
+        val cleanName = name.trim().ifBlank { "خادم MCP" }
+        val cleanUrl = url.trim()
+        if (!cleanUrl.startsWith("http://") && !cleanUrl.startsWith("https://")) {
+            showToast("أدخل رابط MCP يبدأ بـ https:// أو http://")
+            return
+        }
+        val newServer = McpServerConfig(
+            id = "srv_${UUID.randomUUID().toString().take(8)}",
+            name = cleanName,
+            url = cleanUrl,
+            authToken = authToken.trim(),
+            enabled = true,
+            cachedTools = emptyList()
+        )
+        val updatedList = _mcpServers.value + newServer
+        persistMcpServers(updatedList)
+        testMcpServer(newServer)
+    }
+
+    fun toggleMcpServer(serverId: String, enabled: Boolean) {
+        val updatedList = _mcpServers.value.map { if (it.id == serverId) it.copy(enabled = enabled) else it }
+        persistMcpServers(updatedList)
+    }
+
+    fun deleteMcpServer(serverId: String) {
+        val updatedList = _mcpServers.value.filterNot { it.id == serverId }
+        persistMcpServers(updatedList)
+        showToast("تم حذف خادم MCP")
+    }
+
+    fun testMcpServer(server: McpServerConfig) {
+        viewModelScope.launch {
+            _isBusy.value = true
+            try {
+                when (val res = McpClient.discoverTools(server)) {
+                    is AiOutcome.Error -> showToast(res.messageAr)
+                    is AiOutcome.Success -> {
+                        val updatedList = _mcpServers.value.map {
+                            if (it.id == server.id) it.copy(cachedTools = res.value) else it
+                        }
+                        persistMcpServers(updatedList)
+                        showToast("متصل بـ «${server.name}» — تم اكتشاف ${res.value.size} أداة ✓")
+                    }
+                }
+            } finally { _isBusy.value = false }
+        }
+    }
+
+    private fun persistMcpServers(list: List<McpServerConfig>) {
+        _mcpServers.value = list
+        val json = McpJsonCodec.serialize(list)
+        updateSettings(_settings.value.copy(mcpServersJson = json))
     }
 
     fun indexSemanticEmbeddings() {

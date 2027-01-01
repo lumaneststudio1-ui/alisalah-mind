@@ -39,9 +39,12 @@ import androidx.compose.material.icons.rounded.GraphicEq
 import androidx.compose.material.icons.rounded.NotificationsActive
 import androidx.compose.material.icons.rounded.People
 import androidx.compose.material.icons.rounded.Person
+import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Security
+import androidx.compose.material.icons.rounded.SmartToy
 import androidx.compose.material.icons.rounded.Sms
 import androidx.compose.material.icons.rounded.Terminal
+import androidx.compose.material.icons.rounded.Visibility
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Icon
@@ -67,10 +70,12 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
+import com.alisalah.mind.data.agent.MindAccessibilityService
 import com.alisalah.mind.data.local.AppSettingsState
 import com.alisalah.mind.data.local.CapturedEventEntity
 import com.alisalah.mind.data.local.FileCatalogEntity
 import com.alisalah.mind.data.local.PersonProfileEntity
+import com.alisalah.mind.data.mcp.McpServerConfig
 import com.alisalah.mind.data.niko.FileCatalogSearcher
 import com.alisalah.mind.data.niko.MindNotificationService
 import com.alisalah.mind.ui.components.formatRelativeDate
@@ -105,7 +110,12 @@ fun NikoHubScreen(
     rootStatusText: String?,
     fileCatalogCount: Int,
     catalogSearchResults: List<FileCatalogEntity>,
+    mcpServers: List<McpServerConfig>,
     onSaveSettings: (AppSettingsState) -> Unit,
+    onAddMcpServer: (name: String, url: String, token: String) -> Unit,
+    onToggleMcpServer: (id: String, enabled: Boolean) -> Unit,
+    onTestMcpServer: (McpServerConfig) -> Unit,
+    onDeleteMcpServer: (id: String) -> Unit,
     onToggleAlwaysOnVoice: (Boolean) -> Unit,
     onSavePerson: (PersonProfileEntity) -> Unit,
     onDeletePerson: (PersonProfileEntity) -> Unit,
@@ -132,6 +142,8 @@ fun NikoHubScreen(
 
     val lifecycleOwner = LocalLifecycleOwner.current
     var notifGranted by remember { mutableStateOf(MindNotificationService.isPermissionGranted(context)) }
+    var a11yGranted by remember { mutableStateOf(MindAccessibilityService.isEnabled(context)) }
+    var showAddMcpDialog by remember { mutableStateOf(false) }
     var ignoringBattery by remember {
         mutableStateOf(
             context.getSystemService(PowerManager::class.java)
@@ -142,6 +154,7 @@ fun NikoHubScreen(
         val observer = LifecycleEventObserver { _, event ->
             if (event == Lifecycle.Event.ON_RESUME) {
                 notifGranted = MindNotificationService.isPermissionGranted(context)
+                a11yGranted = MindAccessibilityService.isEnabled(context)
                 ignoringBattery = context.getSystemService(PowerManager::class.java)
                     ?.isIgnoringBatteryOptimizations(context.packageName) == true
             }
@@ -713,6 +726,184 @@ fun NikoHubScreen(
                     Text(rootStatusText, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.primary)
                 }
             }
+        }
+
+        // 7) Autonomous Agent + MCP + Screen Reader (Phase 1 & Phase 2)
+        OneUiSectionLabel("الوكيل الذاتي • MCP • قراءة الشاشة", Icons.Rounded.SmartToy)
+        OneUiCard(contentPadding = PaddingValues(16.dp), modifier = Modifier.fillMaxWidth()) {
+            Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                OneUiIconBadge(Icons.Rounded.SmartToy, tint = violet.tint, background = violet.background)
+                Spacer(Modifier.width(12.dp))
+                Column(modifier = Modifier.weight(1f)) {
+                    Text("وضع الوكيل الذاتي (Function Calling)", style = MaterialTheme.typography.titleSmall)
+                    Text(
+                        "يخطّط وينفّذ أدوات الذاكرة والملفات والويب وMCP في حلقة متعددة الخطوات",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+                Spacer(Modifier.width(8.dp))
+                OneUiSwitch(
+                    checked = settings.agentModeEnabled,
+                    onCheckedChange = { onSaveSettings(settings.copy(agentModeEnabled = it)) }
+                )
+            }
+            Spacer(Modifier.height(10.dp))
+            Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                Text("بحث الويب الحيّ (Google Search)", style = MaterialTheme.typography.bodyMedium, modifier = Modifier.weight(1f))
+                OneUiSwitch(
+                    checked = settings.agentGoogleSearchEnabled,
+                    onCheckedChange = { onSaveSettings(settings.copy(agentGoogleSearchEnabled = it)) }
+                )
+            }
+            Spacer(Modifier.height(8.dp))
+            Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                Text("الذاكرة التلقائية (Auto-Memory)", style = MaterialTheme.typography.bodyMedium, modifier = Modifier.weight(1f))
+                OneUiSwitch(
+                    checked = settings.agentAutoMemoryEnabled,
+                    onCheckedChange = { onSaveSettings(settings.copy(agentAutoMemoryEnabled = it)) }
+                )
+            }
+            Spacer(Modifier.height(8.dp))
+            Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Text("أوامر الفحص الآمنة (Read-Only Shell)", style = MaterialTheme.typography.bodyMedium)
+                    Text(
+                        "يتطلب تفعيل وضع الروت — يمنع أوامر الحذف والتعديل نهائياً",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+                Spacer(Modifier.width(8.dp))
+                OneUiSwitch(
+                    checked = settings.agentShellEnabled,
+                    onCheckedChange = { onSaveSettings(settings.copy(agentShellEnabled = it)) }
+                )
+            }
+            Spacer(Modifier.height(12.dp))
+            OneUiSettingsDivider(startPadding = 0.dp)
+            Spacer(Modifier.height(12.dp))
+            Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                OneUiIconBadge(Icons.Rounded.Visibility, tint = teal.tint, background = teal.background, size = 38.dp, iconSize = 19.dp)
+                Spacer(Modifier.width(10.dp))
+                Column(modifier = Modifier.weight(1f)) {
+                    Text("قراءة الشاشة الحالية (Accessibility)", style = MaterialTheme.typography.titleSmall)
+                    Text(
+                        if (a11yGranted) "مفعّلة ✓ — يحجب التطبيقات البنكية وحقول السر تلقائياً"
+                        else "غير مفعّلة — فعّلها ليساعدك يزن بما يظهر على شاشتك",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = if (a11yGranted) green.tint else orange.tint
+                    )
+                }
+            }
+            Spacer(Modifier.height(8.dp))
+            OneUiPillButton(
+                text = if (a11yGranted) "إدارة إذن قراءة الشاشة" else "تفعيل قراءة الشاشة",
+                filled = !a11yGranted,
+                onClick = {
+                    runCatching { context.startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)) }
+                        .onFailure { onToast("افتح إعدادات إمكانية الوصول يدوياً") }
+                },
+                modifier = Modifier.fillMaxWidth()
+            )
+            Spacer(Modifier.height(12.dp))
+            OneUiSettingsDivider(startPadding = 0.dp)
+            Spacer(Modifier.height(12.dp))
+            Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                Text("خوادم MCP (${mcpServers.size})", style = MaterialTheme.typography.titleSmall, modifier = Modifier.weight(1f))
+                TextButton(onClick = { showAddMcpDialog = true }) {
+                    Icon(Icons.Rounded.Add, contentDescription = null, modifier = Modifier.size(16.dp))
+                    Spacer(Modifier.width(4.dp))
+                    Text("إضافة خادم")
+                }
+            }
+            if (mcpServers.isEmpty()) {
+                Text(
+                    "اربط أي خادم MCP خارجي (مثل جسر MCP أو GitHub أو Codemagic) ليستخدمه «يزن» كأدوات داخل المحادثة.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            } else {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    mcpServers.forEach { srv ->
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(srv.name, style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.SemiBold)
+                                Text(
+                                    "${srv.cachedTools.size} أداة • ${srv.url}",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                            IconButton(onClick = { onTestMcpServer(srv) }, modifier = Modifier.size(34.dp)) {
+                                Icon(Icons.Rounded.Refresh, contentDescription = "فحص وتحديث الأدوات", modifier = Modifier.size(18.dp))
+                            }
+                            IconButton(onClick = { onDeleteMcpServer(srv.id) }, modifier = Modifier.size(34.dp)) {
+                                Icon(Icons.Rounded.Delete, contentDescription = "حذف", tint = red.tint, modifier = Modifier.size(18.dp))
+                            }
+                            OneUiSwitch(
+                                checked = srv.enabled,
+                                onCheckedChange = { onToggleMcpServer(srv.id, it) }
+                            )
+                        }
+                    }
+                }
+            }
+        }
+
+        if (showAddMcpDialog) {
+            var mcpName by remember { mutableStateOf("") }
+            var mcpUrl by remember { mutableStateOf("") }
+            var mcpToken by remember { mutableStateOf("") }
+            AlertDialog(
+                onDismissRequest = { showAddMcpDialog = false },
+                title = { Text("إضافة خادم MCP") },
+                text = {
+                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        OutlinedTextField(
+                            value = mcpName,
+                            onValueChange = { mcpName = it },
+                            label = { Text("الاسم (مثال: جسري)") },
+                            singleLine = true,
+                            shape = RoundedCornerShape(14.dp),
+                            modifier = Modifier.fillMaxWidth()
+                        )
+                        OutlinedTextField(
+                            value = mcpUrl,
+                            onValueChange = { mcpUrl = it },
+                            label = { Text("رابط الخادم (https://.../mcp)") },
+                            singleLine = true,
+                            shape = RoundedCornerShape(14.dp),
+                            modifier = Modifier.fillMaxWidth()
+                        )
+                        OutlinedTextField(
+                            value = mcpToken,
+                            onValueChange = { mcpToken = it },
+                            label = { Text("Bearer Token (اختياري ومشفّر محلياً)") },
+                            singleLine = true,
+                            shape = RoundedCornerShape(14.dp),
+                            modifier = Modifier.fillMaxWidth()
+                        )
+                    }
+                },
+                confirmButton = {
+                    Button(
+                        enabled = mcpUrl.isNotBlank(),
+                        onClick = {
+                            onAddMcpServer(mcpName, mcpUrl, mcpToken)
+                            showAddMcpDialog = false
+                        }
+                    ) { Text("ربط واكتشاف الأدوات") }
+                },
+                dismissButton = {
+                    TextButton(onClick = { showAddMcpDialog = false }) { Text("إلغاء") }
+                }
+            )
         }
     }
 }

@@ -55,7 +55,13 @@ data class AppSettingsState(
     // Hybrid Semantic Search (Gemini Embedding 001 + local BM25 RRF)
     val semanticSearchEnabled: Boolean = true,
     // Smart Auto-Organization & Deduplication
-    val autoOrganizeOnSave: Boolean = true
+    val autoOrganizeOnSave: Boolean = true,
+    // Autonomous Agent (Phase 1) & MCP/Screen (Phase 2)
+    val agentModeEnabled: Boolean = true,
+    val agentGoogleSearchEnabled: Boolean = true,
+    val agentAutoMemoryEnabled: Boolean = true,
+    val agentShellEnabled: Boolean = false,
+    val mcpServersJson: String = "[]"
 ) {
     val canUseGeminiTts: Boolean
         get() = voiceEngine != VoiceEngine.DEVICE && geminiApiKey.isNotBlank()
@@ -168,7 +174,12 @@ class AppSettingsStore(context: Context) {
                 .orEmpty(),
             voiceFallbackToDevice = prefs.getBoolean(KEY_VOICE_FALLBACK_DEVICE, true),
             semanticSearchEnabled = prefs.getBoolean(KEY_SEMANTIC_SEARCH, true),
-            autoOrganizeOnSave = prefs.getBoolean(KEY_AUTO_ORGANIZE, true)
+            autoOrganizeOnSave = prefs.getBoolean(KEY_AUTO_ORGANIZE, true),
+            agentModeEnabled = prefs.getBoolean(KEY_AGENT_MODE, true),
+            agentGoogleSearchEnabled = prefs.getBoolean(KEY_AGENT_GOOGLE_SEARCH, true),
+            agentAutoMemoryEnabled = prefs.getBoolean(KEY_AGENT_AUTO_MEMORY, true),
+            agentShellEnabled = prefs.getBoolean(KEY_AGENT_SHELL, false),
+            mcpServersJson = prefs.getString(KEY_MCP_SERVERS_JSON, "[]").orEmpty().ifBlank { "[]" }
         )
     }
 
@@ -203,6 +214,11 @@ class AppSettingsStore(context: Context) {
             .putBoolean(KEY_VOICE_FALLBACK_DEVICE, state.voiceFallbackToDevice)
             .putBoolean(KEY_SEMANTIC_SEARCH, state.semanticSearchEnabled)
             .putBoolean(KEY_AUTO_ORGANIZE, state.autoOrganizeOnSave)
+            .putBoolean(KEY_AGENT_MODE, state.agentModeEnabled)
+            .putBoolean(KEY_AGENT_GOOGLE_SEARCH, state.agentGoogleSearchEnabled)
+            .putBoolean(KEY_AGENT_AUTO_MEMORY, state.agentAutoMemoryEnabled)
+            .putBoolean(KEY_AGENT_SHELL, state.agentShellEnabled)
+            .putString(KEY_MCP_SERVERS_JSON, state.mcpServersJson.ifBlank { "[]" })
             .apply()
     }
 
@@ -237,5 +253,10 @@ class AppSettingsStore(context: Context) {
         private const val KEY_VOICE_FALLBACK_DEVICE = "voice_fallback_device"
         private const val KEY_SEMANTIC_SEARCH = "semantic_search_enabled"
         private const val KEY_AUTO_ORGANIZE = "auto_organize_on_save"
+        private const val KEY_AGENT_MODE = "agent_mode_enabled"
+        private const val KEY_AGENT_GOOGLE_SEARCH = "agent_google_search"
+        private const val KEY_AGENT_AUTO_MEMORY = "agent_auto_memory"
+        private const val KEY_AGENT_SHELL = "agent_shell_enabled"
+        private const val KEY_MCP_SERVERS_JSON = "mcp_servers_json"
     }
 }

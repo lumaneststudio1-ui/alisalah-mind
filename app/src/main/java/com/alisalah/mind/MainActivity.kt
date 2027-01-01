@@ -161,6 +161,8 @@ private fun MindRootScaffold(vm: MindViewModel, isDark: Boolean) {
     val isSending by vm.isSending.collectAsState()
     val streamingText by vm.streamingText.collectAsState()
     val streamingSources by vm.streamingSources.collectAsState()
+    val agentStatusText by vm.agentStatusText.collectAsState()
+    val mcpServers by vm.mcpServers.collectAsState()
     val isBusy by vm.isBusy.collectAsState()
     val toastMessage by vm.toastMessage.collectAsState()
     val connectionTestStatus by vm.connectionTestStatus.collectAsState()
@@ -458,6 +460,7 @@ private fun MindRootScaffold(vm: MindViewModel, isDark: Boolean) {
                             isVoiceRunning = isVoiceRunning,
                             streamingText = streamingText,
                             streamingSources = streamingSources,
+                            agentStatusText = agentStatusText,
                             pendingAttachments = pendingAttachments,
                             onOpenDrawer = ::openDrawer,
                             onSelectCollectionFilter = vm::setChatCollectionFilter,
@@ -540,7 +543,12 @@ private fun MindRootScaffold(vm: MindViewModel, isDark: Boolean) {
                                     rootStatusText = rootStatusText,
                                     fileCatalogCount = fileCatalogCount,
                                     catalogSearchResults = catalogSearchResults,
+                                    mcpServers = mcpServers,
                                     onSaveSettings = vm::updateSettings,
+                                    onAddMcpServer = vm::addOrUpdateMcpServer,
+                                    onToggleMcpServer = vm::toggleMcpServer,
+                                    onTestMcpServer = vm::testMcpServer,
+                                    onDeleteMcpServer = vm::deleteMcpServer,
                                     onToggleAlwaysOnVoice = vm::setAlwaysOnVoice,
                                     onSavePerson = vm::savePerson,
                                     onDeletePerson = vm::deletePerson,
