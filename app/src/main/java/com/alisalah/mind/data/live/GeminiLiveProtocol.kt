@@ -33,7 +33,7 @@ object GeminiLiveProtocol {
 
     fun buildWebSocketUrl(apiKey: String): String {
         val encoded = apiKey.trim()
-        return "wss://generativelanguage.googleapis.com/ws/google.ai.generativelanguage.v1beta.GenerativeService.BidiGenerateContent?key=$encoded"
+        return "wss://generativelanguage.googleapis.com/ws/google.ai.generativelanguage.v1alpha.GenerativeService.BidiGenerateContent?key=$encoded"
     }
 
     /**

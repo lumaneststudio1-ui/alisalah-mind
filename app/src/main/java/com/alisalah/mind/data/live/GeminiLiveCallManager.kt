@@ -9,6 +9,7 @@ import android.media.AudioTrack
 import android.media.MediaRecorder
 import android.media.audiofx.AcousticEchoCanceler
 import android.util.Base64
+import android.util.Log
 import com.alisalah.mind.data.agent.AgentToolExecutor
 import com.alisalah.mind.data.local.AppSettingsState
 import com.alisalah.mind.data.local.MindDao
@@ -20,6 +21,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -29,6 +31,7 @@ import okhttp3.Request
 import okhttp3.Response
 import okhttp3.WebSocket
 import okhttp3.WebSocketListener
+import okio.ByteString
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
 
@@ -41,6 +44,7 @@ class GeminiLiveCallManager(
 ) {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val client = OkHttpClient.Builder()
+        .connectTimeout(15, TimeUnit.SECONDS)
         .readTimeout(0, TimeUnit.MILLISECONDS)
         .pingInterval(20, TimeUnit.SECONDS)
         .build()
@@ -50,8 +54,10 @@ class GeminiLiveCallManager(
     private var audioTrack: AudioTrack? = null
     private var echoCanceler: AcousticEchoCanceler? = null
     private var micJob: Job? = null
+    private var setupTimeoutJob: Job? = null
 
     private val running = AtomicBoolean(false)
+    private val setupDone = AtomicBoolean(false)
     private val muted = AtomicBoolean(false)
     private var carryPcmByte: Byte? = null
 
@@ -78,6 +84,7 @@ class GeminiLiveCallManager(
         }
         stopCall()
         running.set(true)
+        setupDone.set(false)
         muted.set(false)
         _isMuted.value = false
         _userTranscript.value = ""
@@ -104,71 +111,117 @@ class GeminiLiveCallManager(
 
         initPlaybackTrack()
 
+        setupTimeoutJob = scope.launch {
+            delay(14_000L)
+            if (running.get() && !setupDone.get()) {
+                Log.w("GeminiLive", "Setup handshake timed out")
+                _callState.value = LiveCallState.ERROR
+                _statusText.value = "تأخر رد الخادم — تحقق من الإنترنت أو مفتاح Gemini API."
+                runCatching { webSocket?.close(1000, "timeout") }
+                cleanupAudio()
+            }
+        }
+
         webSocket = client.newWebSocket(req, object : WebSocketListener() {
-            override fun onOpen(ws: WebSocket, response: Response) {
+            override fun onOpen(webSocket: WebSocket, response: Response) {
+                Log.d("GeminiLive", "WebSocket opened, sending setup")
                 val setup = GeminiLiveProtocol.buildSetupJson(
                     systemInstruction = sysPrompt,
                     preferredVoiceName = settings.geminiTtsVoice,
                     nonBlockingToolDeclarations = GeminiLiveProtocol.buildLiveToolDeclarations()
                 )
-                ws.send(setup)
+                webSocket.send(setup)
             }
 
-            override fun onMessage(ws: WebSocket, text: String) {
-                if (!running.get()) return
-                val ev = GeminiLiveProtocol.parseServerEvent(text)
-                if (ev.setupComplete) {
-                    _callState.value = LiveCallState.LISTENING
-                    _statusText.value = "متصل — تحدّث الآن..."
-                    startMicStreaming(ws)
-                }
-                if (ev.interrupted) {
-                    flushPlaybackOnBargeIn()
-                    _callState.value = LiveCallState.LISTENING
-                    _statusText.value = "أسمعك الآن..."
-                }
-                ev.inputTranscript?.let { chunk ->
-                    _userTranscript.value = (_userTranscript.value + chunk).takeLast(320)
-                }
-                ev.outputTranscript?.let { chunk ->
-                    _assistantTranscript.value = (_assistantTranscript.value + chunk).takeLast(450)
-                }
-                if (ev.audioChunksBase64.isNotEmpty()) {
-                    _callState.value = LiveCallState.SPEAKING
-                    _statusText.value = "${settings.assistantName.ifBlank { "يزن" }} يتحدث..."
-                    for (b64 in ev.audioChunksBase64) {
-                        writeOutputAudio(b64)
-                    }
-                }
-                if (ev.turnComplete && _callState.value == LiveCallState.SPEAKING) {
-                    _callState.value = LiveCallState.LISTENING
-                    _statusText.value = "أسمعك الآن..."
-                }
-                if (ev.toolCalls.isNotEmpty()) {
-                    for (tc in ev.toolCalls) {
-                        scope.launch {
-                            _statusText.value = "ينفّذ: ${tc.name}..."
-                            val res = executor.execute(tc.name, tc.arguments)
-                            ws.send(GeminiLiveProtocol.buildToolResponseJson(tc.id, tc.name, res.outputText))
-                            if (running.get()) _statusText.value = "متصل — تحدّث الآن..."
-                        }
-                    }
+            override fun onMessage(webSocket: WebSocket, bytes: ByteString) {
+                // Gemini Live API sends JSON frames as binary WebSocket messages!
+                handleServerJson(webSocket, bytes.utf8(), settings, executor)
+            }
+
+            override fun onMessage(webSocket: WebSocket, text: String) {
+                handleServerJson(webSocket, text, settings, executor)
+            }
+
+            override fun onClosing(webSocket: WebSocket, code: Int, reason: String) {
+                Log.w("GeminiLive", "WebSocket closing code=$code reason=$reason")
+                if (running.get() && code != 1000) {
+                    _callState.value = LiveCallState.ERROR
+                    _statusText.value = "أغلق الخادم الاتصال ($code): ${reason.ifBlank { "تحقق من النموذج أو المفتاح" }}"
+                    cleanupAudio()
                 }
             }
 
-            override fun onFailure(ws: WebSocket, t: Throwable, response: Response?) {
+            override fun onFailure(webSocket: WebSocket, t: Throwable, response: Response?) {
+                Log.e("GeminiLive", "WebSocket failure code=${response?.code}", t)
                 if (!running.get()) return
+                setupTimeoutJob?.cancel()
                 _callState.value = LiveCallState.ERROR
-                _statusText.value = "انقطع الاتصال: ${t.message ?: "تحقق من الإنترنت"}"
+                val httpHint = response?.code?.let { " ($it)" }.orEmpty()
+                _statusText.value = "فشل الاتصال$httpHint: ${t.message ?: "تحقق من الإنترنت"}"
                 cleanupAudio()
             }
 
-            override fun onClosed(ws: WebSocket, code: Int, reason: String) {
-                if (running.get()) {
+            override fun onClosed(webSocket: WebSocket, code: Int, reason: String) {
+                Log.d("GeminiLive", "WebSocket closed code=$code reason=$reason")
+                setupTimeoutJob?.cancel()
+                if (running.get() && code != 1000 && _callState.value != LiveCallState.ERROR) {
+                    _callState.value = LiveCallState.ERROR
+                    _statusText.value = "انقطع الاتصال ($code): ${reason.ifBlank { "أعد المحاولة" }}"
+                    cleanupAudio()
+                } else if (running.get() && code == 1000 && _callState.value != LiveCallState.ERROR) {
                     stopCall()
                 }
             }
         })
+    }
+
+    private fun handleServerJson(
+        webSocket: WebSocket,
+        jsonText: String,
+        settings: AppSettingsState,
+        executor: AgentToolExecutor
+    ) {
+        if (!running.get()) return
+        val ev = GeminiLiveProtocol.parseServerEvent(jsonText)
+        if (ev.setupComplete && setupDone.compareAndSet(false, true)) {
+            Log.d("GeminiLive", "setupComplete received — starting mic")
+            setupTimeoutJob?.cancel()
+            _callState.value = LiveCallState.LISTENING
+            _statusText.value = "متصل — تحدّث الآن..."
+            startMicStreaming(webSocket)
+        }
+        if (ev.interrupted) {
+            flushPlaybackOnBargeIn()
+            _callState.value = LiveCallState.LISTENING
+            _statusText.value = "أسمعك الآن..."
+        }
+        ev.inputTranscript?.let { chunk ->
+            _userTranscript.value = (_userTranscript.value + chunk).takeLast(320)
+        }
+        ev.outputTranscript?.let { chunk ->
+            _assistantTranscript.value = (_assistantTranscript.value + chunk).takeLast(450)
+        }
+        if (ev.audioChunksBase64.isNotEmpty()) {
+            _callState.value = LiveCallState.SPEAKING
+            _statusText.value = "${settings.assistantName.ifBlank { "يزن" }} يتحدث..."
+            for (b64 in ev.audioChunksBase64) {
+                writeOutputAudio(b64)
+            }
+        }
+        if (ev.turnComplete && _callState.value == LiveCallState.SPEAKING) {
+            _callState.value = LiveCallState.LISTENING
+            _statusText.value = "أسمعك الآن..."
+        }
+        if (ev.toolCalls.isNotEmpty()) {
+            for (tc in ev.toolCalls) {
+                scope.launch {
+                    _statusText.value = "ينفّذ: ${tc.name}..."
+                    val res = executor.execute(tc.name, tc.arguments)
+                    webSocket.send(GeminiLiveProtocol.buildToolResponseJson(tc.id, tc.name, res.outputText))
+                    if (running.get()) _statusText.value = "متصل — تحدّث الآن..."
+                }
+            }
+        }
     }
 
     fun toggleMute() {
@@ -193,6 +246,9 @@ class GeminiLiveCallManager(
 
     fun stopCall() {
         running.set(false)
+        setupDone.set(false)
+        setupTimeoutJob?.cancel()
+        setupTimeoutJob = null
         micJob?.cancel()
         micJob = null
         runCatching { webSocket?.close(1000, "User ended call") }

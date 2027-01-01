@@ -29,11 +29,19 @@
         <intent>
             <action android:name="android.media.action.IMAGE_CAPTURE" />
         </intent>
-        <package android:name="com.hisabati.app" />
-        <package android:name="com.hisabati" />
+        <intent>
+            <action android:name="android.intent.action.MAIN" />
+            <category android:name="android.intent.category.LAUNCHER" />
+        </intent>
+        <package android:name="com.alisalah.hisabati" />
+        <package android:name="com.alisalah.hisabati.control" />
         <package android:name="com.alisalah.gallery" />
         <package android:name="com.alisalah.player" />
         <package android:name="com.alisalah.wird" />
+        <package android:name="com.alisalah.screentranslate" />
+        <package android:name="com.alisalah.clipvault" />
+        <package android:name="com.alisalah.cardgate" />
+        <package android:name="com.alisalah.localgram" />
     </queries>
     <uses-feature android:name="android.hardware.microphone" android:required="false" />
     <uses-feature android:name="android.hardware.camera" android:required="false" />
