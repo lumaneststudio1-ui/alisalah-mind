@@ -5,35 +5,46 @@ import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Bundle
 import androidx.activity.ComponentActivity
+import androidx.activity.SystemBarStyle
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.isSystemInDarkTheme
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.windowInsetsPadding
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.ChatBubbleOutline
 import androidx.compose.material.icons.rounded.Folder
 import androidx.compose.material.icons.rounded.LibraryBooks
 import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.FloatingActionButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.NavigationBar
-import androidx.compose.material3.NavigationBarItem
-import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Surface
@@ -49,13 +60,21 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.LocalLayoutDirection
+import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.core.content.ContextCompat
 import androidx.core.content.FileProvider
+import androidx.core.view.WindowCompat
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.alisalah.mind.data.local.SourceType
 import com.alisalah.mind.ui.components.AddKnowledgeSheet
@@ -68,6 +87,7 @@ import com.alisalah.mind.ui.screens.SettingsScreen
 import com.alisalah.mind.ui.state.MainTab
 import com.alisalah.mind.ui.state.MindViewModel
 import com.alisalah.mind.ui.theme.AliSalahMindTheme
+import com.alisalah.mind.ui.theme.isOneUiDark
 import java.io.File
 import java.text.SimpleDateFormat
 import java.util.Date
@@ -76,10 +96,20 @@ import java.util.Locale
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        enableEdgeToEdge()
+        enableEdgeToEdge(
+            statusBarStyle = SystemBarStyle.auto(android.graphics.Color.TRANSPARENT, android.graphics.Color.TRANSPARENT),
+            navigationBarStyle = SystemBarStyle.auto(android.graphics.Color.TRANSPARENT, android.graphics.Color.TRANSPARENT)
+        )
         setContent {
             val vm: MindViewModel = viewModel()
             val settings by vm.settings.collectAsState()
+            val dark = isOneUiDark(settings.themeMode, isSystemInDarkTheme())
+            val view = LocalView.current
+            LaunchedEffect(dark) {
+                val controller = WindowCompat.getInsetsController(window, view)
+                controller.isAppearanceLightStatusBars = !dark
+                controller.isAppearanceLightNavigationBars = !dark
+            }
             AliSalahMindTheme(themeMode = settings.themeMode) {
                 CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Rtl) {
                     MindRootScaffold(vm = vm)
@@ -107,8 +137,11 @@ private fun MindRootScaffold(vm: MindViewModel) {
     val libraryQuery by vm.libraryQuery.collectAsState()
     val libraryCollectionId by vm.libraryCollectionId.collectAsState()
     val librarySourceFilter by vm.librarySourceFilter.collectAsState()
+    val librarySort by vm.librarySort.collectAsState()
     val vaultStats by vm.vaultStats.collectAsState()
     val isSending by vm.isSending.collectAsState()
+    val streamingText by vm.streamingText.collectAsState()
+    val streamingSources by vm.streamingSources.collectAsState()
     val isBusy by vm.isBusy.collectAsState()
     val toastMessage by vm.toastMessage.collectAsState()
     val connectionTestStatus by vm.connectionTestStatus.collectAsState()
@@ -125,51 +158,30 @@ private fun MindRootScaffold(vm: MindViewModel) {
         vm.clearToast()
     }
 
-    // Pickers & Permissions
-    val filePicker = rememberLauncherForActivityResult(
-        ActivityResultContracts.OpenMultipleDocuments()
-    ) { uris ->
+    val filePicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { uris ->
         if (uris.isNotEmpty()) vm.ingestUris(uris, pendingCollectionId)
     }
-
-    val imagePicker = rememberLauncherForActivityResult(
-        ActivityResultContracts.OpenMultipleDocuments()
-    ) { uris ->
+    val imagePicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { uris ->
         if (uris.isNotEmpty()) vm.ingestUris(uris, pendingCollectionId, forcedSourceType = SourceType.IMAGE)
     }
-
-    val audioPicker = rememberLauncherForActivityResult(
-        ActivityResultContracts.OpenMultipleDocuments()
-    ) { uris ->
+    val audioPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { uris ->
         if (uris.isNotEmpty()) vm.ingestUris(uris, pendingCollectionId, forcedSourceType = SourceType.AUDIO)
     }
-
-    val cameraLauncher = rememberLauncherForActivityResult(
-        ActivityResultContracts.TakePicture()
-    ) { success ->
+    val cameraLauncher = rememberLauncherForActivityResult(ActivityResultContracts.TakePicture()) { success ->
         val uri = pendingCameraUri
         pendingCameraUri = null
         if (success && uri != null) {
             vm.ingestUris(listOf(uri), pendingCollectionId, forcedSourceType = SourceType.IMAGE)
         }
     }
-
-    val micPermissionLauncher = rememberLauncherForActivityResult(
-        ActivityResultContracts.RequestPermission()
-    ) { granted ->
+    val micPermissionLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
         if (granted) showAudioDialog = true
         else vm.showToast("يحتاج التسجيل الصوتي إلى إذن الميكروفون")
     }
-
-    val exportBackupLauncher = rememberLauncherForActivityResult(
-        ActivityResultContracts.CreateDocument("application/zip")
-    ) { uri ->
+    val exportBackupLauncher = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/zip")) { uri ->
         if (uri != null) vm.exportBackup(uri)
     }
-
-    val importBackupLauncher = rememberLauncherForActivityResult(
-        ActivityResultContracts.OpenDocument()
-    ) { uri ->
+    val importBackupLauncher = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         if (uri != null) vm.importBackup(uri)
     }
 
@@ -184,137 +196,121 @@ private fun MindRootScaffold(vm: MindViewModel) {
 
     fun launchRecorder(collectionId: Long) {
         pendingCollectionId = collectionId
-        val hasPerm = ContextCompat.checkSelfPermission(
-            context,
-            Manifest.permission.RECORD_AUDIO
-        ) == PackageManager.PERMISSION_GRANTED
+        val hasPerm = ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED
         if (hasPerm) showAudioDialog = true
         else micPermissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
     }
 
-    Box(modifier = Modifier.fillMaxSize()) {
-        Scaffold(
-            modifier = Modifier
-                .fillMaxSize()
-                .background(MaterialTheme.colorScheme.background)
-                .windowInsetsPadding(WindowInsets.safeDrawing),
-            snackbarHost = { SnackbarHost(snackbarHostState) },
-            floatingActionButton = {
-                if (selectedTab == MainTab.LIBRARY) {
-                    FloatingActionButton(
-                        onClick = { showAddSheet = true },
-                        containerColor = MaterialTheme.colorScheme.primary,
-                        contentColor = Color.White,
-                        shape = RoundedCornerShape(18.dp)
-                    ) {
-                        Icon(Icons.Rounded.Add, contentDescription = "إضافة")
-                    }
-                }
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(MaterialTheme.colorScheme.background)
+            .windowInsetsPadding(WindowInsets.safeDrawing)
+    ) {
+        AnimatedContent(
+            targetState = selectedTab,
+            transitionSpec = {
+                fadeIn(tween(170)) togetherWith fadeOut(tween(130))
             },
-            bottomBar = {
-                NavigationBar(
-                    containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
-                    tonalElevation = 0.dp
-                ) {
-                    NavigationBarItem(
-                        selected = selectedTab == MainTab.CHAT,
-                        onClick = { vm.selectTab(MainTab.CHAT) },
-                        icon = { Icon(Icons.Rounded.ChatBubbleOutline, contentDescription = null) },
-                        label = { Text("المحادثة") }
-                    )
-                    NavigationBarItem(
-                        selected = selectedTab == MainTab.LIBRARY,
-                        onClick = { vm.selectTab(MainTab.LIBRARY) },
-                        icon = { Icon(Icons.Rounded.LibraryBooks, contentDescription = null) },
-                        label = { Text("المعرفة") }
-                    )
-                    NavigationBarItem(
-                        selected = selectedTab == MainTab.COLLECTIONS,
-                        onClick = { vm.selectTab(MainTab.COLLECTIONS) },
-                        icon = { Icon(Icons.Rounded.Folder, contentDescription = null) },
-                        label = { Text("الأقسام") }
-                    )
-                    NavigationBarItem(
-                        selected = selectedTab == MainTab.SETTINGS,
-                        onClick = { vm.selectTab(MainTab.SETTINGS) },
-                        icon = { Icon(Icons.Rounded.Settings, contentDescription = null) },
-                        label = { Text("الإعدادات") }
-                    )
-                }
-            }
-        ) { innerPadding ->
-            Box(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .padding(innerPadding)
-            ) {
-                when (selectedTab) {
-                    MainTab.CHAT -> ChatScreen(
-                        settings = settings,
-                        collections = collections,
-                        sessions = sessions,
-                        activeSessionId = activeSessionId,
-                        messages = messages,
-                        collectionFilterId = chatCollectionFilterId,
-                        strictMode = chatStrictMode,
-                        isSending = isSending,
-                        totalItemsCount = allItems.size,
-                        onSelectCollectionFilter = vm::setChatCollectionFilter,
-                        onToggleStrictMode = vm::setChatStrictMode,
-                        onSend = vm::sendChatMessage,
-                        onNewChat = vm::startNewChat,
-                        onSelectSession = vm::selectSession,
-                        onDeleteSession = vm::deleteSession,
-                        onOpenSource = vm::openItemById,
-                        onSaveMessageToVault = vm::saveMessageToKnowledge,
-                        onOpenAddSheet = { showAddSheet = true },
-                        onOpenSettings = { vm.selectTab(MainTab.SETTINGS) },
-                        onCopied = { vm.showToast("تم النسخ") }
-                    )
+            label = "tabTransition",
+            modifier = Modifier.fillMaxSize()
+        ) { tab ->
+            when (tab) {
+                MainTab.CHAT -> ChatScreen(
+                    settings = settings,
+                    collections = collections,
+                    sessions = sessions,
+                    activeSessionId = activeSessionId,
+                    messages = messages,
+                    collectionFilterId = chatCollectionFilterId,
+                    strictMode = chatStrictMode,
+                    isSending = isSending,
+                    streamingText = streamingText,
+                    streamingSources = streamingSources,
+                    totalItemsCount = allItems.size,
+                    onSelectCollectionFilter = vm::setChatCollectionFilter,
+                    onToggleStrictMode = vm::setChatStrictMode,
+                    onSend = { vm.sendChatMessage(it) },
+                    onStopGeneration = vm::stopGeneration,
+                    onRegenerate = vm::regenerateReply,
+                    onNewChat = vm::startNewChat,
+                    onSelectSession = vm::selectSession,
+                    onDeleteSession = vm::deleteSession,
+                    onOpenSource = vm::openItemById,
+                    onSaveMessageToVault = vm::saveMessageToKnowledge,
+                    onOpenAddSheet = { showAddSheet = true },
+                    onOpenSettings = { vm.selectTab(MainTab.SETTINGS) },
+                    onCopied = vm::showToast,
+                    onVoiceError = vm::showToast
+                )
 
-                    MainTab.LIBRARY -> LibraryScreen(
-                        items = filteredItems,
-                        collections = collections,
-                        query = libraryQuery,
-                        selectedCollectionId = libraryCollectionId,
-                        selectedSourceType = librarySourceFilter,
-                        pendingCount = vaultStats.pendingItems + vaultStats.errorItems,
-                        onQueryChange = vm::setLibraryQuery,
-                        onSelectCollection = vm::setLibraryCollection,
-                        onSelectSourceType = vm::setLibrarySourceFilter,
-                        onItemClick = vm::openItem,
-                        onProcessPending = vm::processAllPending,
-                        onAddClick = { showAddSheet = true }
-                    )
+                MainTab.LIBRARY -> LibraryScreen(
+                    items = filteredItems,
+                    collections = collections,
+                    query = libraryQuery,
+                    selectedCollectionId = libraryCollectionId,
+                    selectedSourceType = librarySourceFilter,
+                    sortOrder = librarySort,
+                    pendingCount = vaultStats.pendingItems + vaultStats.errorItems,
+                    onQueryChange = vm::setLibraryQuery,
+                    onSelectCollection = vm::setLibraryCollection,
+                    onSelectSourceType = vm::setLibrarySourceFilter,
+                    onSelectSort = vm::setLibrarySort,
+                    onItemClick = vm::openItem,
+                    onTogglePin = vm::togglePin,
+                    onMoveItem = vm::moveItemToCollection,
+                    onRetryItem = vm::retryExtraction,
+                    onDeleteItem = vm::deleteItem,
+                    onProcessPending = vm::processAllPending,
+                    onAddClick = { showAddSheet = true },
+                    onCopied = { vm.showToast("تم النسخ") }
+                )
 
-                    MainTab.COLLECTIONS -> CollectionsScreen(
-                        collections = collections,
-                        allItems = allItems,
-                        onCreateCollection = vm::addCollection,
-                        onUpdateCollection = vm::updateCollection,
-                        onDeleteCollection = vm::deleteCollection,
-                        onOpenInLibrary = vm::openCollectionInLibrary,
-                        onAskInChat = vm::openCollectionInChat
-                    )
+                MainTab.COLLECTIONS -> CollectionsScreen(
+                    collections = collections,
+                    allItems = allItems,
+                    onCreateCollection = vm::addCollection,
+                    onUpdateCollection = vm::updateCollection,
+                    onDeleteCollection = vm::deleteCollection,
+                    onOpenInLibrary = vm::openCollectionInLibrary,
+                    onAskInChat = vm::openCollectionInChat
+                )
 
-                    MainTab.SETTINGS -> SettingsScreen(
-                        settings = settings,
-                        stats = vaultStats,
-                        connectionTestStatus = connectionTestStatus,
-                        onSaveSettings = vm::updateSettings,
-                        onTestConnection = vm::testAiConnection,
-                        onProcessPending = vm::processAllPending,
-                        onExportBackup = {
-                            val stamp = SimpleDateFormat("yyyyMMdd_HHmm", Locale.US).format(Date())
-                            exportBackupLauncher.launch("alisalah_mind_backup_$stamp.zip")
-                        },
-                        onImportBackup = {
-                            importBackupLauncher.launch(arrayOf("application/zip", "application/octet-stream", "*/*"))
-                        }
-                    )
-                }
+                MainTab.SETTINGS -> SettingsScreen(
+                    settings = settings,
+                    stats = vaultStats,
+                    connectionTestStatus = connectionTestStatus,
+                    onSaveSettings = vm::updateSettings,
+                    onTestConnection = vm::testAiConnection,
+                    onProcessPending = vm::processAllPending,
+                    onExportBackup = {
+                        val stamp = SimpleDateFormat("yyyyMMdd_HHmm", Locale.US).format(Date())
+                        exportBackupLauncher.launch("alisalah_mind_backup_$stamp.zip")
+                    },
+                    onImportBackup = {
+                        importBackupLauncher.launch(arrayOf("application/zip", "application/octet-stream", "*/*"))
+                    }
+                )
             }
         }
+
+        // Snackbar positioned nicely above floating pill nav
+        SnackbarHost(
+            hostState = snackbarHostState,
+            modifier = Modifier
+                .align(Alignment.BottomCenter)
+                .padding(bottom = 88.dp, start = 16.dp, end = 16.dp)
+        )
+
+        // Floating One UI 7 Pill Navigation Bar
+        FloatingOneUiNavBar(
+            selectedTab = selectedTab,
+            pendingCount = vaultStats.pendingItems + vaultStats.errorItems,
+            onSelect = vm::selectTab,
+            modifier = Modifier
+                .align(Alignment.BottomCenter)
+                .padding(horizontal = 18.dp, vertical = 12.dp)
+        )
 
         if (isBusy) {
             Box(
@@ -324,8 +320,8 @@ private fun MindRootScaffold(vm: MindViewModel) {
                 contentAlignment = Alignment.Center
             ) {
                 Surface(
-                    shape = RoundedCornerShape(22.dp),
-                    color = MaterialTheme.colorScheme.surfaceContainerLow
+                    shape = RoundedCornerShape(26.dp),
+                    color = MaterialTheme.colorScheme.surface
                 ) {
                     Row(
                         modifier = Modifier.padding(horizontal = 24.dp, vertical = 18.dp),
@@ -333,7 +329,7 @@ private fun MindRootScaffold(vm: MindViewModel) {
                     ) {
                         CircularProgressIndicator(modifier = Modifier.size(22.dp), strokeWidth = 2.5.dp)
                         Spacer(Modifier.width(14.dp))
-                        Text("جارٍ المعالجة والفهرسة...", style = MaterialTheme.typography.titleSmall)
+                        Text("جارٍ المعالجة بالذكاء...", style = MaterialTheme.typography.titleSmall)
                     }
                 }
             }
@@ -350,9 +346,7 @@ private fun MindRootScaffold(vm: MindViewModel) {
             collections = collections,
             defaultCollectionId = defaultCol,
             onDismiss = { showAddSheet = false },
-            onAddNote = { title, content, colId, tags, type ->
-                vm.addNote(title, content, colId, tags, type)
-            },
+            onAddNote = { title, content, colId, tags, type -> vm.addNote(title, content, colId, tags, type) },
             onAddFaq = vm::addFaq,
             onAddUrl = vm::addUrl,
             onPickFile = { colId ->
@@ -388,8 +382,102 @@ private fun MindRootScaffold(vm: MindViewModel) {
             onSave = vm::updateItem,
             onTogglePin = vm::togglePin,
             onRetryExtraction = vm::retryExtraction,
+            onAutoSummarize = vm::autoSummarizeItem,
             onDelete = vm::deleteItem,
             onCopied = { vm.showToast("تم النسخ") }
         )
+    }
+}
+
+private data class NavItem(
+    val tab: MainTab,
+    val label: String,
+    val icon: ImageVector
+)
+
+@Composable
+private fun FloatingOneUiNavBar(
+    selectedTab: MainTab,
+    pendingCount: Int,
+    onSelect: (MainTab) -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val haptic = LocalHapticFeedback.current
+    val items = remember {
+        listOf(
+            NavItem(MainTab.CHAT, "المحادثة", Icons.Rounded.ChatBubbleOutline),
+            NavItem(MainTab.LIBRARY, "المعرفة", Icons.Rounded.LibraryBooks),
+            NavItem(MainTab.COLLECTIONS, "الأقسام", Icons.Rounded.Folder),
+            NavItem(MainTab.SETTINGS, "الإعدادات", Icons.Rounded.Settings)
+        )
+    }
+
+    Surface(
+        modifier = modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(32.dp),
+        color = MaterialTheme.colorScheme.surface.copy(alpha = 0.96f),
+        shadowElevation = 10.dp,
+        tonalElevation = 2.dp
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 8.dp, vertical = 7.dp),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            items.forEach { item ->
+                val selected = item.tab == selectedTab
+                val bg by animateColorAsState(
+                    targetValue = if (selected) MaterialTheme.colorScheme.primaryContainer else Color.Transparent,
+                    animationSpec = tween(180),
+                    label = "navPillBg"
+                )
+                val fg by animateColorAsState(
+                    targetValue = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                    animationSpec = tween(180),
+                    label = "navPillFg"
+                )
+                val interaction = remember { MutableInteractionSource() }
+                Box(
+                    modifier = Modifier
+                        .weight(1f)
+                        .clip(RoundedCornerShape(24.dp))
+                        .background(bg)
+                        .clickable(interactionSource = interaction, indication = null) {
+                            if (!selected) {
+                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                onSelect(item.tab)
+                            }
+                        }
+                        .padding(vertical = 8.dp),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                        Box {
+                            Icon(item.icon, contentDescription = item.label, tint = fg, modifier = Modifier.size(22.dp))
+                            if (item.tab == MainTab.LIBRARY && pendingCount > 0) {
+                                Box(
+                                    modifier = Modifier
+                                        .size(8.dp)
+                                        .align(Alignment.TopEnd)
+                                        .offset(x = 3.dp, y = (-2).dp)
+                                        .clip(CircleShape)
+                                        .background(Color(0xFFFF8F1F))
+                                )
+                            }
+                        }
+                        Spacer(Modifier.height(2.dp))
+                        Text(
+                            text = item.label,
+                            color = fg,
+                            fontSize = 11.sp,
+                            fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+                            maxLines = 1
+                        )
+                    }
+                }
+            }
+        }
     }
 }

@@ -30,7 +30,6 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -47,9 +46,12 @@ import com.alisalah.mind.data.local.CollectionEntity
 import com.alisalah.mind.data.local.KnowledgeItemEntity
 import com.alisalah.mind.ui.components.collectionIcon
 import com.alisalah.mind.ui.components.parseHexColor
+import com.alisalah.mind.ui.theme.OneUiCard
+import com.alisalah.mind.ui.theme.OneUiIconBadge
+import com.alisalah.mind.ui.theme.OneUiPillButton
 
 private val COLLECTION_COLORS = listOf(
-    "#0381FE", "#8B5CF6", "#10B981", "#F59E0B", "#EC4899", "#06B6D4", "#EF4444", "#64748B"
+    "#0381FE", "#7C4DFF", "#13A55A", "#FF8F1F", "#EC4899", "#00B8D4", "#FF3B30", "#64748B"
 )
 
 @Composable
@@ -87,7 +89,7 @@ fun CollectionsScreen(
                         onValueChange = { name = it },
                         label = { Text("اسم القسم") },
                         singleLine = true,
-                        shape = RoundedCornerShape(14.dp),
+                        shape = RoundedCornerShape(16.dp),
                         modifier = Modifier.fillMaxWidth()
                     )
                     Spacer(Modifier.height(10.dp))
@@ -96,12 +98,12 @@ fun CollectionsScreen(
                         onValueChange = { desc = it },
                         label = { Text("وصف مختصر (اختياري)") },
                         singleLine = true,
-                        shape = RoundedCornerShape(14.dp),
+                        shape = RoundedCornerShape(16.dp),
                         modifier = Modifier.fillMaxWidth()
                     )
-                    Spacer(Modifier.height(12.dp))
+                    Spacer(Modifier.height(14.dp))
                     Text("اللون:", style = MaterialTheme.typography.labelMedium)
-                    Spacer(Modifier.height(6.dp))
+                    Spacer(Modifier.height(8.dp))
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         COLLECTION_COLORS.forEach { hex ->
                             val c = parseHexColor(hex)
@@ -130,9 +132,7 @@ fun CollectionsScreen(
                         editing = null
                     },
                     enabled = name.isNotBlank()
-                ) {
-                    Text("حفظ")
-                }
+                ) { Text("حفظ") }
             },
             dismissButton = {
                 TextButton(onClick = {
@@ -152,9 +152,7 @@ fun CollectionsScreen(
                 TextButton(onClick = {
                     onDeleteCollection(target)
                     deleting = null
-                }) {
-                    Text("حذف", color = MaterialTheme.colorScheme.error)
-                }
+                }) { Text("حذف", color = MaterialTheme.colorScheme.error) }
             },
             dismissButton = {
                 TextButton(onClick = { deleting = null }) { Text("إلغاء") }
@@ -170,59 +168,48 @@ fun CollectionsScreen(
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 18.dp, vertical = 12.dp),
+                .padding(start = 20.dp, end = 16.dp, top = 16.dp, bottom = 10.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
             Column(modifier = Modifier.weight(1f)) {
-                Text("الأقسام", style = MaterialTheme.typography.headlineSmall)
+                Text("الأقسام", style = MaterialTheme.typography.headlineLarge)
                 Text(
-                    "نظّم معلوماتك واسأل الذكاء داخل قسم محدد فقط",
+                    "نظّم معلوماتك واسأل الذكاء داخل قسم محدد",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
             }
-            Button(
-                onClick = { showCreate = true },
-                shape = RoundedCornerShape(16.dp)
-            ) {
-                Icon(Icons.Rounded.Add, contentDescription = null, modifier = Modifier.size(18.dp))
-                Spacer(Modifier.width(4.dp))
-                Text("جديد")
-            }
+            OneUiPillButton(
+                text = "جديد",
+                leadingIcon = Icons.Rounded.Add,
+                onClick = { showCreate = true }
+            )
         }
 
         LazyColumn(
             modifier = Modifier.weight(1f),
-            contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp),
+            contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 6.dp, bottom = 104.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp)
         ) {
             items(collections, key = { it.id }) { col ->
                 val tint = parseHexColor(col.colorHex)
                 val itemCount = counts[col.id] ?: 0
-                Surface(
+                OneUiCard(
                     onClick = { onOpenInLibrary(col.id) },
-                    shape = RoundedCornerShape(24.dp),
-                    color = MaterialTheme.colorScheme.surfaceContainerLow,
-                    modifier = Modifier.fillMaxWidth()
+                    contentPadding = PaddingValues(16.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .animateItem()
                 ) {
-                    Row(
-                        modifier = Modifier.padding(16.dp),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Box(
-                            modifier = Modifier
-                                .size(48.dp)
-                                .clip(RoundedCornerShape(16.dp))
-                                .background(tint.copy(alpha = 0.16f)),
-                            contentAlignment = Alignment.Center
-                        ) {
-                            Icon(
-                                imageVector = collectionIcon(col.iconName),
-                                contentDescription = null,
-                                tint = tint,
-                                modifier = Modifier.size(24.dp)
-                            )
-                        }
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        OneUiIconBadge(
+                            icon = collectionIcon(col.iconName),
+                            tint = tint,
+                            background = tint.copy(alpha = 0.16f),
+                            size = 50.dp,
+                            iconSize = 24.dp,
+                            corner = 17.dp
+                        )
                         Spacer(Modifier.width(14.dp))
                         Column(modifier = Modifier.weight(1f)) {
                             Text(col.name, style = MaterialTheme.typography.titleMedium)
@@ -235,7 +222,7 @@ fun CollectionsScreen(
                             }
                             Spacer(Modifier.height(3.dp))
                             Text(
-                                "$itemCount عنصر",
+                                "$itemCount عنصر محفوظ",
                                 style = MaterialTheme.typography.labelSmall,
                                 color = tint
                             )
@@ -243,7 +230,7 @@ fun CollectionsScreen(
                         IconButton(onClick = { onAskInChat(col.id) }) {
                             Icon(
                                 Icons.Rounded.ChatBubbleOutline,
-                                contentDescription = "اسأل في هذا القسم",
+                                contentDescription = "اسأل هنا",
                                 tint = MaterialTheme.colorScheme.primary
                             )
                         }

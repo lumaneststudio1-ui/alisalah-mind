@@ -5,6 +5,7 @@ import android.net.Uri
 import com.alisalah.mind.data.ai.AiAnswerRequest
 import com.alisalah.mind.data.ai.AiOutcome
 import com.alisalah.mind.data.ai.AiProviderFactory
+import com.alisalah.mind.data.local.CitedSource
 import com.alisalah.mind.data.ingest.FileIngestHelper
 import com.alisalah.mind.data.ingest.WebArticleExtractor
 import com.alisalah.mind.data.local.AppSettingsState
@@ -476,28 +477,74 @@ class MindRepository(
             )
         }
 
-    suspend fun sendMessage(
+    suspend fun autoSummarizeAndTag(
+        item: KnowledgeItemEntity,
+        settings: AppSettingsState
+    ): Result<KnowledgeItemEntity> = withContext(Dispatchers.IO) {
+        if (!settings.hasActiveCredentials) {
+            return@withContext Result.failure(IllegalStateException("أضف مفتاح API أولاً من الإعدادات"))
+        }
+        if (!FileIngestHelper.isOnline(context)) {
+            return@withContext Result.failure(IllegalStateException("لا يوجد اتصال بالإنترنت"))
+        }
+        val provider = AiProviderFactory.createActive(settings)
+        val prompt = buildString {
+            append("اقرأ المعلومة التالية وأعد فقط:\n")
+            append("الملخص: <ملخص دقيق في سطر واحد أو سطرين>\n")
+            append("الوسوم: <3 إلى 5 كلمات مفتاحية مفصولة بفاصلة>\n\n")
+            append("العنوان: ${item.title}\n")
+            append(item.content.take(5000))
+        }
+        when (val res = provider.generateAnswer(AiAnswerRequest("أنت خبير فهرسة وتلخيص باللغة العربية.", prompt))) {
+            is AiOutcome.Error -> Result.failure(IllegalStateException(res.messageAr))
+            is AiOutcome.Success -> {
+                var newSummary = item.summary
+                var newTags = item.tags
+                res.value.lines().forEach { line ->
+                    val t = line.trim()
+                    if (t.startsWith("الملخص:")) {
+                        newSummary = t.removePrefix("الملخص:").trim().take(240).ifBlank { newSummary }
+                    } else if (t.startsWith("الوسوم:")) {
+                        newTags = t.removePrefix("الوسوم:").trim().take(160).ifBlank { newTags }
+                    }
+                }
+                val updated = item.copy(
+                    summary = newSummary,
+                    tags = newTags,
+                    updatedAt = System.currentTimeMillis()
+                )
+                updateItem(updated)
+                Result.success(updated)
+            }
+        }
+    }
+
+    suspend fun sendMessageStreaming(
         sessionId: Long,
         question: String,
         collectionFilterId: Long?,
         strictMode: Boolean,
-        settings: AppSettingsState
+        settings: AppSettingsState,
+        skipUserInsert: Boolean = false,
+        onSourcesReady: (List<CitedSource>) -> Unit,
+        onStreamText: (String) -> Unit
     ) = withContext(Dispatchers.IO) {
         val cleanQuestion = question.trim()
         if (cleanQuestion.isEmpty()) return@withContext
 
         val historyBefore = dao.getMessages(sessionId)
         val now = System.currentTimeMillis()
-        dao.insertMessage(
-            ChatMessageEntity(
-                sessionId = sessionId,
-                role = MessageRole.USER,
-                content = cleanQuestion,
-                createdAt = now
+        if (!skipUserInsert) {
+            dao.insertMessage(
+                ChatMessageEntity(
+                    sessionId = sessionId,
+                    role = MessageRole.USER,
+                    content = cleanQuestion,
+                    createdAt = now
+                )
             )
-        )
+        }
 
-        // Update session title on first message
         val session = dao.getSessionById(sessionId)
         if (session != null) {
             val newTitle = if (historyBefore.isEmpty()) cleanQuestion.take(42) else session.title
@@ -511,7 +558,7 @@ class MindRepository(
             )
         }
 
-        // 1) Local hybrid Arabic retrieval (always runs offline & instant!)
+        // 1) Local hybrid Arabic retrieval
         val candidateChunks = if (collectionFilterId != null) {
             dao.getChunksByCollection(collectionFilterId)
         } else {
@@ -520,8 +567,9 @@ class MindRepository(
         val retrieved = LocalRetriever.retrieve(cleanQuestion, candidateChunks, topK = 6)
         val citedSources = RagPromptBuilder.toCitedSources(retrieved)
         val sourcesJson = RagPromptBuilder.serializeSources(citedSources)
+        onSourcesReady(citedSources)
 
-        // 2) Decide Cloud AI vs Offline Retrieval fallback
+        // 2) Offline / no-key graceful retrieval fallback
         val canCallCloud = settings.hasActiveCredentials && FileIngestHelper.isOnline(context)
         if (!canCallCloud) {
             val reason = if (!settings.hasActiveCredentials) "لم يتم إضافة مفتاح API" else "لا يوجد اتصال بالإنترنت"
@@ -541,14 +589,13 @@ class MindRepository(
             return@withContext
         }
 
-        // 3) Strict mode fast shortcut? We still let the model reply nicely if sources exist;
-        //    if 0 sources and strict mode, return an instant zero-token honest answer!
+        // 3) Strict mode zero-source guard
         if (strictMode && retrieved.isEmpty()) {
             dao.insertMessage(
                 ChatMessageEntity(
                     sessionId = sessionId,
                     role = MessageRole.ASSISTANT,
-                    content = "غير موجود في معلوماتك المحفوظة حالياً.\n\n(أنت في وضع «من معلوماتي فقط» — أضف معلومة عن هذا الموضوع في تبويب «المعرفة»، أو بدّل للوضع «الهجين الذكي» للسماح بالإجابة من المعرفة العامة.)",
+                    content = "غير موجود في معلوماتك المحفوظة حالياً.\n\n(أنت في وضع **معلوماتي فقط** — أضف معلومة عن هذا الموضوع في تبويب «المعرفة»، أو بدّل للوضع **الهجين الذكي** للسماح بالإجابة من المعرفة العامة.)",
                     sourcesJson = "[]",
                     providerUsed = "حماية الصرامة",
                     modelUsed = "Local Check",
@@ -559,7 +606,7 @@ class MindRepository(
             return@withContext
         }
 
-        // 4) Call active AI provider
+        // 4) Real-time SSE Streaming
         val provider = AiProviderFactory.createActive(settings)
         val systemInstruction = RagPromptBuilder.buildSystemInstruction(
             assistantName = settings.assistantName,
@@ -569,11 +616,15 @@ class MindRepository(
         val userPrompt = RagPromptBuilder.buildUserPrompt(
             question = cleanQuestion,
             retrieved = retrieved,
-            recentHistory = historyBefore,
+            recentHistory = historyBefore.filterNot { it.role == MessageRole.USER && it.content == cleanQuestion && skipUserInsert },
             strictMode = strictMode
         )
 
-        when (val res = provider.generateAnswer(AiAnswerRequest(systemInstruction, userPrompt))) {
+        val accumulated = StringBuilder()
+        when (val res = provider.streamAnswer(AiAnswerRequest(systemInstruction, userPrompt)) { delta ->
+            accumulated.append(delta)
+            onStreamText(accumulated.toString())
+        }) {
             is AiOutcome.Success -> {
                 dao.insertMessage(
                     ChatMessageEntity(
@@ -609,4 +660,25 @@ class MindRepository(
             }
         }
     }
+
+    suspend fun deleteMessageById(id: Long) = withContext(Dispatchers.IO) {
+        dao.deleteMessageById(id)
+    }
+
+    suspend fun sendMessage(
+        sessionId: Long,
+        question: String,
+        collectionFilterId: Long?,
+        strictMode: Boolean,
+        settings: AppSettingsState
+    ) = sendMessageStreaming(
+        sessionId = sessionId,
+        question = question,
+        collectionFilterId = collectionFilterId,
+        strictMode = strictMode,
+        settings = settings,
+        skipUserInsert = false,
+        onSourcesReady = {},
+        onStreamText = {}
+    )
 }

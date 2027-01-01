@@ -9,6 +9,22 @@ interface AiProvider {
 
     suspend fun generateAnswer(request: AiAnswerRequest): AiOutcome<String>
 
+    /**
+     * Streams answer text incrementally via [onDelta]. Default falls back to non-streaming [generateAnswer].
+     */
+    suspend fun streamAnswer(
+        request: AiAnswerRequest,
+        onDelta: (String) -> Unit
+    ): AiOutcome<String> {
+        return when (val res = generateAnswer(request)) {
+            is AiOutcome.Success -> {
+                onDelta(res.value)
+                res
+            }
+            is AiOutcome.Error -> res
+        }
+    }
+
     suspend fun extractFromImage(
         bytes: ByteArray,
         mimeType: String,

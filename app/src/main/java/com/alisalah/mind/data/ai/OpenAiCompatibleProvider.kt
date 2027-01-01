@@ -1,16 +1,17 @@
 package com.alisalah.mind.data.ai
 
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.withContext
 import org.json.JSONArray
 import org.json.JSONObject
+import java.io.BufferedReader
+import java.io.InputStreamReader
 import java.net.HttpURLConnection
 import java.net.URL
 
-/**
- * Supports any OpenAI-compatible /chat/completions endpoint:
- * OpenRouter, OpenAI, Groq, DeepSeek, Ollama, LM Studio, or self-hosted servers.
- */
 class OpenAiCompatibleProvider(
     private val baseUrl: String,
     private val apiKey: String,
@@ -49,19 +50,7 @@ class OpenAiCompatibleProvider(
     override suspend fun generateAnswer(request: AiAnswerRequest): AiOutcome<String> =
         withContext(Dispatchers.IO) {
             if (baseUrl.isBlank()) return@withContext AiOutcome.Error("رابط Base URL غير مضاف")
-            val messages = JSONArray()
-            if (request.systemInstruction.isNotBlank()) {
-                messages.put(
-                    JSONObject()
-                        .put("role", "system")
-                        .put("content", request.systemInstruction)
-                )
-            }
-            messages.put(
-                JSONObject()
-                    .put("role", "user")
-                    .put("content", request.userPrompt)
-            )
+            val messages = buildMessages(request)
             val payload = JSONObject().apply {
                 put("model", modelName)
                 put("messages", messages)
@@ -75,6 +64,72 @@ class OpenAiCompatibleProvider(
                 }
             }
         }
+
+    override suspend fun streamAnswer(
+        request: AiAnswerRequest,
+        onDelta: (String) -> Unit
+    ): AiOutcome<String> = withContext(Dispatchers.IO) {
+        if (baseUrl.isBlank()) return@withContext AiOutcome.Error("رابط Base URL غير مضاف")
+        val payload = JSONObject().apply {
+            put("model", modelName)
+            put("messages", buildMessages(request))
+            put("stream", true)
+        }
+        var conn: HttpURLConnection? = null
+        val full = StringBuilder()
+        try {
+            conn = (URL(chatUrl).openConnection() as HttpURLConnection).apply {
+                requestMethod = "POST"
+                connectTimeout = 15_000
+                readTimeout = 75_000
+                doOutput = true
+                setRequestProperty("Content-Type", "application/json; charset=UTF-8")
+                setRequestProperty("Accept", "text/event-stream")
+                if (apiKey.isNotBlank()) {
+                    setRequestProperty("Authorization", "Bearer ${apiKey.trim()}")
+                }
+            }
+            conn.outputStream.use { out ->
+                out.write(payload.toString().toByteArray(Charsets.UTF_8))
+                out.flush()
+            }
+            val code = conn.responseCode
+            if (code !in 200..299) {
+                val errText = conn.errorStream?.bufferedReader(Charsets.UTF_8)?.use { it.readText() } ?: ""
+                return@withContext AiOutcome.Error(GeminiResponseParser.mapHttpErrorAr(displayNameAr, code, errText))
+            }
+            BufferedReader(InputStreamReader(conn.inputStream, Charsets.UTF_8)).use { reader ->
+                while (currentCoroutineContext().isActive) {
+                    val line = reader.readLine() ?: break
+                    if (!line.startsWith("data:")) continue
+                    val data = line.removePrefix("data:").trim()
+                    if (data == "[DONE]") break
+                    val delta = GeminiResponseParser.extractOpenAiSseDelta(data)
+                    if (delta != null) {
+                        full.append(delta)
+                        onDelta(delta)
+                    }
+                }
+            }
+            if (full.isNotBlank()) AiOutcome.Success(full.toString().trim())
+            else generateAnswer(request)
+        } catch (ce: CancellationException) {
+            if (full.isNotBlank()) AiOutcome.Success(full.toString().trim())
+            else throw ce
+        } catch (e: Exception) {
+            if (full.isNotBlank()) AiOutcome.Success(full.toString().trim())
+            else AiOutcome.Error("تعذر الاتصال بالمزوّد: ${e.message ?: "تحقق من الرابط والإنترنت"}")
+        } finally {
+            conn?.disconnect()
+        }
+    }
+
+    private fun buildMessages(request: AiAnswerRequest): JSONArray = JSONArray().apply {
+        if (request.systemInstruction.isNotBlank()) {
+            put(JSONObject().put("role", "system").put("content", request.systemInstruction))
+        }
+        put(JSONObject().put("role", "user").put("content", request.userPrompt))
+    }
 
     override suspend fun extractFromImage(
         bytes: ByteArray,

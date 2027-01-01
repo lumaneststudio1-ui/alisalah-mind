@@ -1,9 +1,12 @@
 package com.alisalah.mind.ui.components
 
 import android.content.Intent
+import android.media.MediaPlayer
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -15,43 +18,55 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material.icons.rounded.Delete
+import androidx.compose.material.icons.rounded.Pause
+import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.PushPin
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Save
 import androidx.compose.material.icons.rounded.Share
 import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.Button
 import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.AnnotatedString
-import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.alisalah.mind.data.local.CollectionEntity
 import com.alisalah.mind.data.local.ItemStatus
 import com.alisalah.mind.data.local.KnowledgeItemEntity
 import com.alisalah.mind.data.local.SourceType
+import com.alisalah.mind.ui.theme.OneUiCard
+import com.alisalah.mind.ui.theme.OneUiChip
+import com.alisalah.mind.ui.theme.OneUiCircularIconButton
+import com.alisalah.mind.ui.theme.OneUiPillButton
+import kotlinx.coroutines.delay
+import java.io.File
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -62,6 +77,7 @@ fun ItemDetailSheet(
     onSave: (KnowledgeItemEntity) -> Unit,
     onTogglePin: (KnowledgeItemEntity) -> Unit,
     onRetryExtraction: (KnowledgeItemEntity) -> Unit,
+    onAutoSummarize: (KnowledgeItemEntity) -> Unit,
     onDelete: (KnowledgeItemEntity) -> Unit,
     onCopied: () -> Unit
 ) {
@@ -75,6 +91,10 @@ fun ItemDetailSheet(
     var collectionId by remember(item.id, item.updatedAt) { mutableLongStateOf(item.collectionId) }
     var confirmDelete by remember { mutableStateOf(false) }
 
+    val imagePreview = if (item.sourceType == SourceType.IMAGE) {
+        rememberVaultImage(item.sourceUri, maxSizePx = 720)
+    } else null
+
     if (confirmDelete) {
         AlertDialog(
             onDismissRequest = { confirmDelete = false },
@@ -84,9 +104,7 @@ fun ItemDetailSheet(
                 TextButton(onClick = {
                     confirmDelete = false
                     onDelete(item)
-                }) {
-                    Text("حذف", color = MaterialTheme.colorScheme.error)
-                }
+                }) { Text("حذف", color = MaterialTheme.colorScheme.error) }
             },
             dismissButton = {
                 TextButton(onClick = { confirmDelete = false }) { Text("إلغاء") }
@@ -98,7 +116,7 @@ fun ItemDetailSheet(
         onDismissRequest = onDismiss,
         sheetState = sheetState,
         containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
-        shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp)
+        shape = RoundedCornerShape(topStart = 30.dp, topEnd = 30.dp)
     ) {
         Column(
             modifier = Modifier
@@ -126,9 +144,7 @@ fun ItemDetailSheet(
                 IconButton(onClick = {
                     clipboard.setText(AnnotatedString("$title\n\n$content"))
                     onCopied()
-                }) {
-                    Icon(Icons.Rounded.ContentCopy, contentDescription = "نسخ")
-                }
+                }) { Icon(Icons.Rounded.ContentCopy, contentDescription = "نسخ") }
                 IconButton(onClick = {
                     val shareIntent = Intent(Intent.ACTION_SEND).apply {
                         type = "text/plain"
@@ -136,23 +152,42 @@ fun ItemDetailSheet(
                         putExtra(Intent.EXTRA_TEXT, "$title\n\n$content")
                     }
                     context.startActivity(Intent.createChooser(shareIntent, "مشاركة المعلومة"))
-                }) {
-                    Icon(Icons.Rounded.Share, contentDescription = "مشاركة")
-                }
+                }) { Icon(Icons.Rounded.Share, contentDescription = "مشاركة") }
                 IconButton(onClick = { confirmDelete = true }) {
                     Icon(Icons.Rounded.Delete, contentDescription = "حذف", tint = MaterialTheme.colorScheme.error)
                 }
             }
 
+            if (imagePreview != null) {
+                Spacer(Modifier.height(10.dp))
+                Image(
+                    bitmap = imagePreview,
+                    contentDescription = null,
+                    contentScale = ContentScale.Crop,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(210.dp)
+                        .clip(RoundedCornerShape(22.dp))
+                )
+            }
+
+            if (item.sourceType == SourceType.AUDIO && !item.sourceUri.isNullOrBlank()) {
+                val audioFile = File(item.sourceUri)
+                if (audioFile.exists()) {
+                    Spacer(Modifier.height(10.dp))
+                    InlineAudioPlayerCard(audioPath = audioFile.absolutePath)
+                }
+            }
+
             if (!item.errorMessage.isNullOrBlank()) {
-                Spacer(Modifier.height(8.dp))
+                Spacer(Modifier.height(10.dp))
                 Surface(
-                    shape = RoundedCornerShape(14.dp),
+                    shape = RoundedCornerShape(16.dp),
                     color = MaterialTheme.colorScheme.error.copy(alpha = 0.12f),
                     modifier = Modifier.fillMaxWidth()
                 ) {
                     Text(
-                        text = item.errorMessage,
+                        item.errorMessage,
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.error,
                         modifier = Modifier.padding(12.dp)
@@ -166,15 +201,23 @@ fun ItemDetailSheet(
 
             if (canReextract && item.status != ItemStatus.READY) {
                 Spacer(Modifier.height(10.dp))
-                OutlinedButton(
+                OneUiPillButton(
+                    text = "استخراج النص الآن",
+                    leadingIcon = Icons.Rounded.Refresh,
                     onClick = { onRetryExtraction(item) },
-                    shape = RoundedCornerShape(14.dp),
                     modifier = Modifier.fillMaxWidth()
-                ) {
-                    Icon(Icons.Rounded.Refresh, contentDescription = null, modifier = Modifier.size(18.dp))
-                    Spacer(Modifier.width(8.dp))
-                    Text("استخراج النص الآن")
-                }
+                )
+            }
+
+            if (item.content.isNotBlank()) {
+                Spacer(Modifier.height(10.dp))
+                OneUiPillButton(
+                    text = "تلخيص ووسم تلقائي بالذكاء",
+                    leadingIcon = Icons.Rounded.AutoAwesome,
+                    filled = false,
+                    onClick = { onAutoSummarize(item.copy(title = title, content = content)) },
+                    modifier = Modifier.fillMaxWidth()
+                )
             }
 
             Spacer(Modifier.height(12.dp))
@@ -182,17 +225,11 @@ fun ItemDetailSheet(
                 value = title,
                 onValueChange = { title = it },
                 label = { Text("العنوان") },
-                shape = RoundedCornerShape(16.dp),
+                shape = RoundedCornerShape(18.dp),
                 singleLine = true,
                 modifier = Modifier.fillMaxWidth()
             )
             Spacer(Modifier.height(10.dp))
-            Text(
-                text = "القسم:",
-                style = MaterialTheme.typography.labelMedium,
-                color = MaterialTheme.colorScheme.onSurfaceVariant
-            )
-            Spacer(Modifier.height(4.dp))
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -200,10 +237,10 @@ fun ItemDetailSheet(
                 horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
                 collections.forEach { col ->
-                    FilterChip(
+                    OneUiChip(
+                        label = col.name,
                         selected = col.id == collectionId,
-                        onClick = { collectionId = col.id },
-                        label = { Text(col.name) }
+                        onClick = { collectionId = col.id }
                     )
                 }
             }
@@ -214,7 +251,7 @@ fun ItemDetailSheet(
                 label = { Text("المحتوى") },
                 minLines = 6,
                 maxLines = 18,
-                shape = RoundedCornerShape(16.dp),
+                shape = RoundedCornerShape(18.dp),
                 modifier = Modifier.fillMaxWidth()
             )
             Spacer(Modifier.height(10.dp))
@@ -223,7 +260,7 @@ fun ItemDetailSheet(
                 onValueChange = { tags = it },
                 label = { Text("الوسوم") },
                 singleLine = true,
-                shape = RoundedCornerShape(16.dp),
+                shape = RoundedCornerShape(18.dp),
                 modifier = Modifier.fillMaxWidth()
             )
 
@@ -237,7 +274,9 @@ fun ItemDetailSheet(
             }
 
             Spacer(Modifier.height(16.dp))
-            Button(
+            OneUiPillButton(
+                text = "حفظ التعديلات",
+                leadingIcon = Icons.Rounded.Save,
                 onClick = {
                     onSave(
                         item.copy(
@@ -248,14 +287,83 @@ fun ItemDetailSheet(
                         )
                     )
                 },
-                shape = RoundedCornerShape(16.dp),
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(50.dp)
-            ) {
-                Icon(Icons.Rounded.Save, contentDescription = null, modifier = Modifier.size(18.dp))
-                Spacer(Modifier.width(8.dp))
-                Text("حفظ التعديلات", fontWeight = FontWeight.Bold)
+                modifier = Modifier.fillMaxWidth()
+            )
+        }
+    }
+}
+
+@Composable
+private fun InlineAudioPlayerCard(audioPath: String) {
+    var playing by remember { mutableStateOf(false) }
+    var progress by remember { mutableFloatStateOf(0f) }
+    val player = remember(audioPath) { MediaPlayer() }
+
+    DisposableEffect(audioPath) {
+        runCatching {
+            player.setDataSource(audioPath)
+            player.prepare()
+            player.setOnCompletionListener {
+                playing = false
+                progress = 0f
+            }
+        }
+        onDispose {
+            runCatching { if (player.isPlaying) player.stop() }
+            runCatching { player.release() }
+        }
+    }
+
+    LaunchedEffect(playing) {
+        while (playing) {
+            val dur = runCatching { player.duration }.getOrDefault(1).coerceAtLeast(1)
+            val cur = runCatching { player.currentPosition }.getOrDefault(0)
+            progress = (cur.toFloat() / dur.toFloat()).coerceIn(0f, 1f)
+            delay(180L)
+        }
+    }
+
+    OneUiCard(
+        color = Color(0xFFEC4899).copy(alpha = 0.14f),
+        corner = 20.dp,
+        contentPadding = PaddingValues(horizontal = 14.dp, vertical = 12.dp),
+        modifier = Modifier.fillMaxWidth()
+    ) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            OneUiCircularIconButton(
+                icon = if (playing) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
+                contentDescription = if (playing) "إيقاف" else "تشغيل",
+                tint = Color.White,
+                background = Color(0xFFEC4899),
+                size = 40.dp,
+                onClick = {
+                    runCatching {
+                        if (playing) {
+                            player.pause()
+                            playing = false
+                        } else {
+                            player.start()
+                            playing = true
+                        }
+                    }
+                }
+            )
+            Spacer(Modifier.width(12.dp))
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = if (playing) "جارٍ تشغيل التسجيل..." else "استمع للتسجيل الأصلي",
+                    style = MaterialTheme.typography.titleSmall
+                )
+                Spacer(Modifier.height(6.dp))
+                LinearProgressIndicator(
+                    progress = { progress },
+                    color = Color(0xFFEC4899),
+                    trackColor = Color(0xFFEC4899).copy(alpha = 0.2f),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(5.dp)
+                        .clip(RoundedCornerShape(50))
+                )
             }
         }
     }

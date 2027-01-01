@@ -47,4 +47,23 @@ class GeminiResponseParserTest {
         assertEquals("فاتورة بقيمة 12500 ريال", parsed.summary)
         assertTrue(parsed.extractedText.contains("12500 ريال"))
     }
+
+    @Test
+    fun extractsGeminiSseFromStepStartAndStepDelta() {
+        val startJson = """
+            {"index":1,"step":{"type":"model_output","content":[{"type":"text","text":"أهلاً "}]},"event_type":"step.start"}
+        """.trimIndent()
+        val deltaJson = """
+            {"index":1,"delta":{"type":"text","text":"وسهلاً"},"event_type":"step.delta"}
+        """.trimIndent()
+        assertEquals("أهلاً ", GeminiResponseParser.extractGeminiSseDelta("step.start", startJson))
+        assertEquals("وسهلاً", GeminiResponseParser.extractGeminiSseDelta("step.delta", deltaJson))
+    }
+
+    @Test
+    fun extractsOpenAiSseDelta() {
+        val line = """{"choices":[{"delta":{"content":"كلمة"}}]}"""
+        assertEquals("كلمة", GeminiResponseParser.extractOpenAiSseDelta(line))
+        assertEquals(null, GeminiResponseParser.extractOpenAiSseDelta("[DONE]"))
+    }
 }

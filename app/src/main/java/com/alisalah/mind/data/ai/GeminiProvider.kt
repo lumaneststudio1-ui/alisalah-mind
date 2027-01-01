@@ -1,10 +1,15 @@
 package com.alisalah.mind.data.ai
 
 import android.util.Base64
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.withContext
 import org.json.JSONArray
 import org.json.JSONObject
+import java.io.BufferedReader
+import java.io.InputStreamReader
 import java.net.HttpURLConnection
 import java.net.URL
 
@@ -55,14 +60,91 @@ class GeminiProvider(
                 is AiOutcome.Error -> res
                 is AiOutcome.Success -> {
                     val out = GeminiResponseParser.extractOutputText(res.value)
-                    if (out != null) {
-                        AiOutcome.Success(out.trim())
-                    } else {
-                        AiOutcome.Error("لم يرجع Gemini نصاً في الإجابة")
-                    }
+                    if (out != null) AiOutcome.Success(out.trim())
+                    else AiOutcome.Error("لم يرجع Gemini نصاً في الإجابة")
                 }
             }
         }
+
+    override suspend fun streamAnswer(
+        request: AiAnswerRequest,
+        onDelta: (String) -> Unit
+    ): AiOutcome<String> = withContext(Dispatchers.IO) {
+        if (apiKey.isBlank()) {
+            return@withContext AiOutcome.Error("مفتاح Gemini API غير مضاف")
+        }
+        val payload = JSONObject().apply {
+            put("model", modelName)
+            put("store", false)
+            put("stream", true)
+            if (request.systemInstruction.isNotBlank()) {
+                put("system_instruction", request.systemInstruction)
+            }
+            put("input", request.userPrompt)
+        }
+        var conn: HttpURLConnection? = null
+        val full = StringBuilder()
+        try {
+            conn = (URL(ENDPOINT).openConnection() as HttpURLConnection).apply {
+                requestMethod = "POST"
+                connectTimeout = CONNECT_TIMEOUT_MS
+                readTimeout = 75_000
+                doOutput = true
+                setRequestProperty("Content-Type", "application/json; charset=UTF-8")
+                setRequestProperty("Accept", "text/event-stream")
+                setRequestProperty("x-goog-api-key", apiKey.trim())
+                setRequestProperty("Api-Revision", API_REVISION)
+            }
+            conn.outputStream.use { out ->
+                out.write(payload.toString().toByteArray(Charsets.UTF_8))
+                out.flush()
+            }
+            val code = conn.responseCode
+            if (code !in 200..299) {
+                val errText = conn.errorStream?.bufferedReader(Charsets.UTF_8)?.use { it.readText() } ?: ""
+                return@withContext AiOutcome.Error(GeminiResponseParser.mapHttpErrorAr(displayNameAr, code, errText))
+            }
+
+            BufferedReader(InputStreamReader(conn.inputStream, Charsets.UTF_8)).use { reader ->
+                var currentEvent: String? = null
+                while (currentCoroutineContext().isActive) {
+                    val line = reader.readLine() ?: break
+                    when {
+                        line.startsWith("event:") -> {
+                            currentEvent = line.removePrefix("event:").trim()
+                        }
+                        line.startsWith("data:") -> {
+                            val data = line.removePrefix("data:").trim()
+                            val delta = GeminiResponseParser.extractGeminiSseDelta(currentEvent, data)
+                            if (delta != null) {
+                                full.append(delta)
+                                onDelta(delta)
+                            } else if (currentEvent == "error") {
+                                val msg = runCatching {
+                                    JSONObject(data).optJSONObject("error")?.optString("message")
+                                }.getOrNull()
+                                if (full.isEmpty()) {
+                                    return@withContext AiOutcome.Error(msg ?: "حدث خطأ أثناء البث من Gemini")
+                                }
+                                break
+                            }
+                        }
+                        line.isBlank() -> currentEvent = null
+                    }
+                }
+            }
+            if (full.isNotBlank()) AiOutcome.Success(full.toString().trim())
+            else generateAnswer(request) // graceful fallback if server returned empty SSE
+        } catch (ce: CancellationException) {
+            if (full.isNotBlank()) AiOutcome.Success(full.toString().trim())
+            else throw ce
+        } catch (e: Exception) {
+            if (full.isNotBlank()) AiOutcome.Success(full.toString().trim())
+            else AiOutcome.Error("تعذر الاتصال بـ Gemini: ${e.message ?: "تحقق من اتصال الإنترنت"}")
+        } finally {
+            conn?.disconnect()
+        }
+    }
 
     override suspend fun extractFromImage(
         bytes: ByteArray,

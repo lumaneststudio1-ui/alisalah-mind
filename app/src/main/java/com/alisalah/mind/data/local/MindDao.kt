@@ -111,6 +111,9 @@ interface MindDao {
     @Query("DELETE FROM chat_messages WHERE sessionId = :sessionId")
     suspend fun clearSessionMessages(sessionId: Long)
 
+    @Query("DELETE FROM chat_messages WHERE id = :messageId")
+    suspend fun deleteMessageById(messageId: Long)
+
     // --- Backup Reset ---
     @Query("DELETE FROM chat_messages")
     suspend fun deleteAllMessages()

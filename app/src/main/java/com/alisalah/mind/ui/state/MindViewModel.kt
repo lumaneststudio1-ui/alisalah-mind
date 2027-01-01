@@ -11,13 +11,16 @@ import com.alisalah.mind.data.backup.BackupManager
 import com.alisalah.mind.data.local.AppSettingsState
 import com.alisalah.mind.data.local.ChatMessageEntity
 import com.alisalah.mind.data.local.ChatSessionEntity
+import com.alisalah.mind.data.local.CitedSource
 import com.alisalah.mind.data.local.CollectionEntity
 import com.alisalah.mind.data.local.ItemStatus
 import com.alisalah.mind.data.local.KnowledgeItemEntity
+import com.alisalah.mind.data.local.MessageRole
 import com.alisalah.mind.data.local.SourceType
 import com.alisalah.mind.data.local.VaultStats
 import com.alisalah.mind.data.rag.ArabicTextNormalizer
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
@@ -30,6 +33,13 @@ import kotlinx.coroutines.launch
 import java.io.File
 
 enum class MainTab { CHAT, LIBRARY, COLLECTIONS, SETTINGS }
+
+enum class LibrarySort(val labelAr: String) {
+    RECENT("الأحدث"),
+    OLDEST("الأقدم"),
+    LARGEST("الأكبر"),
+    TITLE("الأبجدي")
+}
 
 @OptIn(ExperimentalCoroutinesApi::class)
 class MindViewModel(application: Application) : AndroidViewModel(application) {
@@ -52,6 +62,14 @@ class MindViewModel(application: Application) : AndroidViewModel(application) {
     private val _isSending = MutableStateFlow(false)
     val isSending: StateFlow<Boolean> = _isSending.asStateFlow()
 
+    private val _streamingText = MutableStateFlow("")
+    val streamingText: StateFlow<String> = _streamingText.asStateFlow()
+
+    private val _streamingSources = MutableStateFlow<List<CitedSource>>(emptyList())
+    val streamingSources: StateFlow<List<CitedSource>> = _streamingSources.asStateFlow()
+
+    private var activeSendJob: Job? = null
+
     private val _connectionTestStatus = MutableStateFlow<String?>(null)
     val connectionTestStatus: StateFlow<String?> = _connectionTestStatus.asStateFlow()
 
@@ -64,7 +82,7 @@ class MindViewModel(application: Application) : AndroidViewModel(application) {
     private val _chatStrictMode = MutableStateFlow(_settings.value.strictModeDefault)
     val chatStrictMode: StateFlow<Boolean> = _chatStrictMode.asStateFlow()
 
-    // Library filters
+    // Library filters & sort
     private val _libraryQuery = MutableStateFlow("")
     val libraryQuery: StateFlow<String> = _libraryQuery.asStateFlow()
 
@@ -73,6 +91,9 @@ class MindViewModel(application: Application) : AndroidViewModel(application) {
 
     private val _librarySourceFilter = MutableStateFlow<SourceType?>(null)
     val librarySourceFilter: StateFlow<SourceType?> = _librarySourceFilter.asStateFlow()
+
+    private val _librarySort = MutableStateFlow(LibrarySort.RECENT)
+    val librarySort: StateFlow<LibrarySort> = _librarySort.asStateFlow()
 
     // Detail dialog
     private val _openedItem = MutableStateFlow<KnowledgeItemEntity?>(null)
@@ -99,11 +120,12 @@ class MindViewModel(application: Application) : AndroidViewModel(application) {
         allItems,
         _libraryQuery,
         _libraryCollectionId,
-        _librarySourceFilter
-    ) { items, query, colId, sourceType ->
+        _librarySourceFilter,
+        _librarySort
+    ) { items, query, colId, sourceType, sort ->
         val normQuery = ArabicTextNormalizer.normalize(query)
         val qTokens = ArabicTextNormalizer.tokenize(query, removeStopWords = false)
-        items.filter { item ->
+        val filtered = items.filter { item ->
             val colOk = colId == null || item.collectionId == colId
             val srcOk = sourceType == null || item.sourceType == sourceType
             val qOk = if (normQuery.isBlank()) true else {
@@ -114,6 +136,20 @@ class MindViewModel(application: Application) : AndroidViewModel(application) {
                     }
             }
             colOk && srcOk && qOk
+        }
+        when (sort) {
+            LibrarySort.RECENT -> filtered.sortedWith(
+                compareByDescending<KnowledgeItemEntity> { it.isPinned }.thenByDescending { it.updatedAt }
+            )
+            LibrarySort.OLDEST -> filtered.sortedWith(
+                compareByDescending<KnowledgeItemEntity> { it.isPinned }.thenBy { it.createdAt }
+            )
+            LibrarySort.LARGEST -> filtered.sortedWith(
+                compareByDescending<KnowledgeItemEntity> { it.isPinned }.thenByDescending { it.charCount }
+            )
+            LibrarySort.TITLE -> filtered.sortedWith(
+                compareByDescending<KnowledgeItemEntity> { it.isPinned }.thenBy { it.title }
+            )
         }
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
 
@@ -154,6 +190,7 @@ class MindViewModel(application: Application) : AndroidViewModel(application) {
     fun setLibraryQuery(q: String) { _libraryQuery.value = q }
     fun setLibraryCollection(id: Long?) { _libraryCollectionId.value = id }
     fun setLibrarySourceFilter(type: SourceType?) { _librarySourceFilter.value = type }
+    fun setLibrarySort(sort: LibrarySort) { _librarySort.value = sort }
 
     fun openCollectionInLibrary(collectionId: Long) {
         _libraryCollectionId.value = collectionId
@@ -183,6 +220,7 @@ class MindViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun startNewChat() {
+        stopGeneration()
         viewModelScope.launch {
             val id = repo.createSession(
                 title = "محادثة جديدة",
@@ -195,6 +233,7 @@ class MindViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun selectSession(session: ChatSessionEntity) {
+        stopGeneration()
         _activeSessionId.value = session.id
         _chatCollectionFilterId.value = session.collectionFilterId
         _chatStrictMode.value = session.strictMode
@@ -210,11 +249,21 @@ class MindViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
-    fun sendChatMessage(question: String) {
+    fun stopGeneration() {
+        activeSendJob?.cancel()
+        activeSendJob = null
+        _isSending.value = false
+        _streamingText.value = ""
+        _streamingSources.value = emptyList()
+    }
+
+    fun sendChatMessage(question: String, skipUserInsert: Boolean = false) {
         val trimmed = question.trim()
         if (trimmed.isEmpty() || _isSending.value) return
-        viewModelScope.launch {
+        activeSendJob = viewModelScope.launch {
             _isSending.value = true
+            _streamingText.value = ""
+            _streamingSources.value = emptyList()
             try {
                 val sId = _activeSessionId.value ?: repo.createSession(
                     title = trimmed.take(40),
@@ -222,16 +271,34 @@ class MindViewModel(application: Application) : AndroidViewModel(application) {
                     strictMode = _chatStrictMode.value
                 ).also { _activeSessionId.value = it }
 
-                repo.sendMessage(
+                repo.sendMessageStreaming(
                     sessionId = sId,
                     question = trimmed,
                     collectionFilterId = _chatCollectionFilterId.value,
                     strictMode = _chatStrictMode.value,
-                    settings = _settings.value
+                    settings = _settings.value,
+                    skipUserInsert = skipUserInsert,
+                    onSourcesReady = { srcs -> _streamingSources.value = srcs },
+                    onStreamText = { text -> _streamingText.value = text }
                 )
             } finally {
                 _isSending.value = false
+                _streamingText.value = ""
+                _streamingSources.value = emptyList()
+                activeSendJob = null
             }
+        }
+    }
+
+    fun regenerateReply(assistantMessage: ChatMessageEntity) {
+        if (_isSending.value) return
+        val list = messages.value
+        val idx = list.indexOfFirst { it.id == assistantMessage.id }
+        if (idx <= 0) return
+        val previousUser = list.subList(0, idx).lastOrNull { it.role == MessageRole.USER } ?: return
+        viewModelScope.launch {
+            repo.deleteMessageById(assistantMessage.id)
+            sendChatMessage(previousUser.content, skipUserInsert = true)
         }
     }
 
@@ -355,6 +422,34 @@ class MindViewModel(application: Application) : AndroidViewModel(application) {
             repo.updateItem(item)
             _openedItem.value = repo.getItemById(item.id)
             showToast("تم حفظ التعديلات ✓")
+        }
+    }
+
+    fun moveItemToCollection(item: KnowledgeItemEntity, collectionId: Long) {
+        viewModelScope.launch {
+            repo.updateItem(item.copy(collectionId = collectionId))
+            showToast("تم نقل العنصر بنجاح ✓")
+        }
+    }
+
+    fun autoSummarizeItem(item: KnowledgeItemEntity) {
+        if (item.content.isBlank()) {
+            showToast("لا يوجد نص لتلخيصه")
+            return
+        }
+        viewModelScope.launch {
+            _isBusy.value = true
+            try {
+                repo.autoSummarizeAndTag(item, _settings.value).fold(
+                    onSuccess = { updated ->
+                        _openedItem.value = updated
+                        showToast("تم التلخيص والوسم تلقائياً بالذكاء ✓")
+                    },
+                    onFailure = { showToast(it.message ?: "تعذر التلخيص") }
+                )
+            } finally {
+                _isBusy.value = false
+            }
         }
     }
 

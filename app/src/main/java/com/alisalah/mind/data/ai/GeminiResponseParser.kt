@@ -28,7 +28,54 @@ object GeminiResponseParser {
     }
 
     /**
-     * Extracts text from an OpenAI-compatible /chat/completions response.
+     * Extracts incremental text delta from a Gemini Interactions SSE data JSON payload.
+     * Handles both `step.start` carrying initial `model_output` content and `step.delta` text deltas.
+     */
+    fun extractGeminiSseDelta(eventType: String?, dataJson: String): String? {
+        val trimmed = dataJson.trim()
+        if (trimmed.isEmpty() || trimmed == "[DONE]") return null
+        val root = runCatching { JSONObject(trimmed) }.getOrNull() ?: return null
+        val resolvedType = root.optString("event_type").ifBlank { eventType.orEmpty() }
+        return when (resolvedType) {
+            "step.delta" -> {
+                val delta = root.optJSONObject("delta") ?: return null
+                if (delta.optString("type") == "text") {
+                    delta.optString("text", "").takeIf { it.isNotEmpty() }
+                } else null
+            }
+            "step.start" -> {
+                val step = root.optJSONObject("step") ?: return null
+                if (step.optString("type") != "model_output") return null
+                val content = step.optJSONArray("content") ?: return null
+                val sb = StringBuilder()
+                for (i in 0 until content.length()) {
+                    val item = content.optJSONObject(i) ?: continue
+                    if (item.optString("type") == "text") {
+                        sb.append(item.optString("text", ""))
+                    }
+                }
+                sb.toString().takeIf { it.isNotEmpty() }
+            }
+            else -> null
+        }
+    }
+
+    /**
+     * Extracts text delta from an OpenAI-compatible SSE `data:` JSON line.
+     */
+    fun extractOpenAiSseDelta(dataJson: String): String? {
+        val trimmed = dataJson.trim()
+        if (trimmed.isEmpty() || trimmed == "[DONE]") return null
+        val root = runCatching { JSONObject(trimmed) }.getOrNull() ?: return null
+        val choices = root.optJSONArray("choices") ?: return null
+        if (choices.length() == 0) return null
+        val delta = choices.optJSONObject(0)?.optJSONObject("delta") ?: return null
+        val content = delta.opt("content")
+        return if (content is String && content.isNotEmpty()) content else null
+    }
+
+    /**
+     * Extracts text from a non-streaming OpenAI-compatible /chat/completions response.
      */
     fun extractOpenAiText(rawResponseJson: String): String? {
         val root = runCatching { JSONObject(rawResponseJson) }.getOrNull() ?: return null
