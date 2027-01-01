@@ -896,18 +896,34 @@ fun NikoHubScreen(
                 modifier = Modifier.horizontalScroll(rememberScrollState()),
                 horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
-                OneUiChip("الكشاف تشغيل", selected = false) {
-                    DeviceControlHelper.setFlashlight(context, true).onSuccess { onToast(it) }.onFailure { onToast(it.message ?: "تعذر") }
-                }
-                OneUiChip("الكشاف إطفاء", selected = false) {
-                    DeviceControlHelper.setFlashlight(context, false).onSuccess { onToast(it) }.onFailure { onToast(it.message ?: "تعذر") }
-                }
-                OneUiChip("الواي فاي", selected = false) {
-                    DeviceControlHelper.openSystemSettings(context, "wifi")
-                }
-                OneUiChip("رجوع للخلف", selected = false) {
-                    MindAccessibilityService.performGlobalNavigation("back").onFailure { onToast(it.message ?: "فعّل تسهيلات الاستخدام") }
-                }
+                OneUiChip(
+                    label = "الكشاف تشغيل",
+                    selected = false,
+                    onClick = {
+                        DeviceControlHelper.setFlashlight(context, true).onSuccess { onToast(it) }.onFailure { onToast(it.message ?: "تعذر") }
+                    }
+                )
+                OneUiChip(
+                    label = "الكشاف إطفاء",
+                    selected = false,
+                    onClick = {
+                        DeviceControlHelper.setFlashlight(context, false).onSuccess { onToast(it) }.onFailure { onToast(it.message ?: "تعذر") }
+                    }
+                )
+                OneUiChip(
+                    label = "الواي فاي",
+                    selected = false,
+                    onClick = {
+                        DeviceControlHelper.openSystemSettings(context, "wifi")
+                    }
+                )
+                OneUiChip(
+                    label = "رجوع للخلف",
+                    selected = false,
+                    onClick = {
+                        MindAccessibilityService.performGlobalNavigation("back").onFailure { onToast(it.message ?: "فعّل تسهيلات الاستخدام") }
+                    }
+                )
             }
             Text(
                 "كما يمكنك تحديد أي نص في أي تطبيق والضغط على «اسأل يزن» لإرساله مباشرة أو حفظه في المعرفة.",
