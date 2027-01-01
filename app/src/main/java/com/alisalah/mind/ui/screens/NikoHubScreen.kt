@@ -31,6 +31,9 @@ import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.BatteryChargingFull
 import androidx.compose.material.icons.rounded.CalendarMonth
 import androidx.compose.material.icons.rounded.Call
+import androidx.compose.material.icons.rounded.Launch
+import androidx.compose.material.icons.rounded.Schedule
+import androidx.compose.material.icons.rounded.TravelExplore
 import androidx.compose.material.icons.rounded.Contacts
 import androidx.compose.material.icons.rounded.Delete
 import androidx.compose.material.icons.rounded.Edit
@@ -70,6 +73,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
+import com.alisalah.mind.data.agent.AppIntegrationHelper
 import com.alisalah.mind.data.agent.MindAccessibilityService
 import com.alisalah.mind.data.local.AppSettingsState
 import com.alisalah.mind.data.local.CapturedEventEntity
@@ -111,11 +115,15 @@ fun NikoHubScreen(
     fileCatalogCount: Int,
     catalogSearchResults: List<FileCatalogEntity>,
     mcpServers: List<McpServerConfig>,
+    deepResearchStatus: String?,
     onSaveSettings: (AppSettingsState) -> Unit,
     onAddMcpServer: (name: String, url: String, token: String) -> Unit,
     onToggleMcpServer: (id: String, enabled: Boolean) -> Unit,
     onTestMcpServer: (McpServerConfig) -> Unit,
     onDeleteMcpServer: (id: String) -> Unit,
+    onStartLiveCall: () -> Unit,
+    onStartDeepResearch: (String) -> Unit,
+    onCancelDeepResearch: () -> Unit,
     onToggleAlwaysOnVoice: (Boolean) -> Unit,
     onSavePerson: (PersonProfileEntity) -> Unit,
     onDeletePerson: (PersonProfileEntity) -> Unit,
@@ -394,6 +402,14 @@ fun NikoHubScreen(
                         color = OneUiBlue
                     )
                 }
+                Spacer(Modifier.height(8.dp))
+                OneUiPillButton(
+                    text = "مكالمة حيّة الآن (Gemini 3.8 Live)",
+                    leadingIcon = Icons.Rounded.Call,
+                    accentColor = green.tint,
+                    onClick = onStartLiveCall,
+                    modifier = Modifier.fillMaxWidth()
+                )
                 Spacer(Modifier.height(8.dp))
                 OneUiPillButton(
                     text = if (ignoringBattery) "البطارية مستثناة (ممتاز للعمل 24 ساعة ✓)" else "استثناء من توفير البطارية",
@@ -852,6 +868,105 @@ fun NikoHubScreen(
                             )
                         }
                     }
+                }
+            }
+        }
+
+        // 8) Phase 4: Deep Research + Daily Morning Brief + Companion Apps
+        OneUiSectionLabel("البحث المعمّق • الملخص اليومي • تطبيقاتك", Icons.Rounded.TravelExplore)
+        OneUiCard(contentPadding = PaddingValues(16.dp), modifier = Modifier.fillMaxWidth()) {
+            var researchTopic by remember { mutableStateOf("") }
+            Text("وضع البحث المعمّق (Deep Research)", style = MaterialTheme.typography.titleSmall)
+            Text(
+                "يبحث لعدة دقائق في الخلفية ويحفظ لك تقريراً موثقاً في «دراسة ومراجع».",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+            Spacer(Modifier.height(8.dp))
+            OutlinedTextField(
+                value = researchTopic,
+                onValueChange = { researchTopic = it },
+                label = { Text("موضوع البحث (مثال: أفضل بنية تطبيقات أندرويد 2027)") },
+                minLines = 1,
+                maxLines = 3,
+                shape = RoundedCornerShape(16.dp),
+                modifier = Modifier.fillMaxWidth()
+            )
+            Spacer(Modifier.height(8.dp))
+            if (deepResearchStatus != null) {
+                Text(deepResearchStatus, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.primary)
+                Spacer(Modifier.height(6.dp))
+                OneUiPillButton(
+                    text = "إلغاء البحث",
+                    filled = false,
+                    accentColor = red.tint,
+                    onClick = onCancelDeepResearch,
+                    modifier = Modifier.fillMaxWidth()
+                )
+            } else {
+                OneUiPillButton(
+                    text = "بدء البحث المعمّق",
+                    leadingIcon = Icons.Rounded.TravelExplore,
+                    accentColor = blue.tint,
+                    onClick = {
+                        if (researchTopic.isNotBlank()) onStartDeepResearch(researchTopic)
+                        else onToast("اكتب موضوع البحث أولاً")
+                    },
+                    modifier = Modifier.fillMaxWidth()
+                )
+            }
+
+            Spacer(Modifier.height(14.dp))
+            OneUiSettingsDivider(startPadding = 0.dp)
+            Spacer(Modifier.height(12.dp))
+            Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                OneUiIconBadge(Icons.Rounded.Schedule, tint = orange.tint, background = orange.background, size = 38.dp, iconSize = 19.dp)
+                Spacer(Modifier.width(10.dp))
+                Column(modifier = Modifier.weight(1f)) {
+                    Text("الملخص الصباحي التلقائي", style = MaterialTheme.typography.titleSmall)
+                    Text(
+                        "إشعار يومي الساعة ${"%02d:%02d".format(settings.dailyBriefHour, settings.dailyBriefMinute)} بمواعيدك وبطاريتك وآخر إشعاراتك",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+                Spacer(Modifier.width(8.dp))
+                OneUiSwitch(
+                    checked = settings.dailyBriefEnabled,
+                    onCheckedChange = { onSaveSettings(settings.copy(dailyBriefEnabled = it)) }
+                )
+            }
+            if (settings.dailyBriefEnabled) {
+                Spacer(Modifier.height(8.dp))
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    listOf(6 to "6 ص", 7 to "7 ص", 8 to "8 ص", 9 to "9 ص", 10 to "10 ص").forEach { (hr, lbl) ->
+                        OneUiChip(
+                            label = lbl,
+                            selected = settings.dailyBriefHour == hr,
+                            onClick = { onSaveSettings(settings.copy(dailyBriefHour = hr, dailyBriefMinute = 0)) }
+                        )
+                    }
+                }
+            }
+
+            Spacer(Modifier.height(14.dp))
+            OneUiSettingsDivider(startPadding = 0.dp)
+            Spacer(Modifier.height(12.dp))
+            Text("تشغيل سريع لتطبيقاتك", style = MaterialTheme.typography.titleSmall)
+            Spacer(Modifier.height(8.dp))
+            Row(
+                modifier = Modifier.horizontalScroll(rememberScrollState()),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                AppIntegrationHelper.ALI_COMPANION_APPS.forEach { appEntry ->
+                    OneUiChip(
+                        label = appEntry.labelAr,
+                        selected = false,
+                        onClick = {
+                            AppIntegrationHelper.launchByNameOrPackage(context, appEntry.labelAr)
+                                .onFailure { onToast(it.message ?: "التطبيق غير مثبّت") }
+                        }
+                    )
                 }
             }
         }

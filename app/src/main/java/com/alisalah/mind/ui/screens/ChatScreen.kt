@@ -31,6 +31,7 @@ import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.ArrowUpward
 import androidx.compose.material.icons.rounded.AudioFile
 import androidx.compose.material.icons.rounded.BookmarkBorder
+import androidx.compose.material.icons.rounded.Call
 import androidx.compose.material.icons.rounded.CameraAlt
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.ContentCopy
@@ -86,6 +87,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.alisalah.mind.data.local.AppSettingsState
+import com.alisalah.mind.data.local.AssistantPersona
 import com.alisalah.mind.data.local.ChatMessageEntity
 import com.alisalah.mind.data.local.CitedSource
 import com.alisalah.mind.data.local.CollectionEntity
@@ -135,6 +137,8 @@ fun ChatScreen(
     onRemoveAttachment: (String) -> Unit,
     onOpenAddSheet: () -> Unit,
     onOpenSettings: () -> Unit,
+    onStartLiveCall: () -> Unit,
+    onSelectPersona: (AssistantPersona) -> Unit,
     onCopied: (String) -> Unit,
     onVoiceError: (String) -> Unit
 ) {
@@ -280,6 +284,24 @@ fun ChatScreen(
                 }
 
                 Spacer(Modifier.height(4.dp))
+                Text("شخصية ${settings.assistantName}", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                Row(
+                    modifier = Modifier.horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    AssistantPersona.entries.forEach { p ->
+                        com.alisalah.mind.ui.theme.OneUiChip(
+                            label = p.labelAr,
+                            selected = settings.persona == p,
+                            onClick = {
+                                onSelectPersona(p)
+                                showScopeSheet = false
+                            }
+                        )
+                    }
+                }
+
+                Spacer(Modifier.height(4.dp))
                 Text("نطاق البحث في الأقسام", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
 
                 OneUiCard(color = MaterialTheme.colorScheme.surfaceContainerHigh, corner = 22.dp) {
@@ -418,6 +440,13 @@ fun ChatScreen(
                 }
             }
 
+            IconButton(onClick = onStartLiveCall) {
+                Icon(
+                    Icons.Rounded.Call,
+                    contentDescription = "مكالمة حيّة مع ${settings.assistantName}",
+                    tint = MaterialTheme.colorScheme.primary
+                )
+            }
             IconButton(onClick = {
                 haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                 onNewChat()

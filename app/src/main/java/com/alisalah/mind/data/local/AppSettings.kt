@@ -21,6 +21,13 @@ enum class VoiceEngine(val id: String, val labelAr: String, val modelId: String?
     GEMINI_FLASH("gemini_flash", "Gemini 3.8 Flash (أعلى جودة)", "gemini-3.8-flash-tts")
 }
 
+enum class AssistantPersona(val id: String, val labelAr: String, val systemHint: String) {
+    PERSONAL("personal", "يزن الشخصي", "تصرّف كمساعد وصديق شخصي دافئ وطبيعي ومختصر."),
+    CODER("coder", "مبرمج ومهندس", "تصرّف كمهندس برمجيات خبير: قدّم حلولاً تقنية دقيقة وكوداً عملياً منظماً."),
+    ACCOUNTANT("accountant", "محاسب ومحلل مالي", "تصرّف كمحاسب ومحلل مالي دقيق: وضّح الأرقام والعمليات والحسابات بترتيب."),
+    RESEARCHER("researcher", "باحث وموثّق", "تصرّف كباحث محترف: لخّص الأدلة والمقارنات بموضوعية ووضوح.")
+}
+
 data class AppSettingsState(
     val providerType: ProviderType = ProviderType.GEMINI,
     val geminiApiKey: String = "",
@@ -61,7 +68,13 @@ data class AppSettingsState(
     val agentGoogleSearchEnabled: Boolean = true,
     val agentAutoMemoryEnabled: Boolean = true,
     val agentShellEnabled: Boolean = false,
-    val mcpServersJson: String = "[]"
+    val mcpServersJson: String = "[]",
+    // Phase 4: Personas, Biometric Lock & Daily Brief
+    val persona: AssistantPersona = AssistantPersona.PERSONAL,
+    val biometricLockEnabled: Boolean = false,
+    val dailyBriefEnabled: Boolean = false,
+    val dailyBriefHour: Int = 8,
+    val dailyBriefMinute: Int = 0
 ) {
     val canUseGeminiTts: Boolean
         get() = voiceEngine != VoiceEngine.DEVICE && geminiApiKey.isNotBlank()
@@ -128,6 +141,8 @@ class AppSettingsStore(context: Context) {
         val theme = ThemeMode.entries.firstOrNull { it.name == themeName } ?: ThemeMode.DARK
         val voiceEngineId = prefs.getString(KEY_VOICE_ENGINE, VoiceEngine.GEMINI_LITE.id)
         val voiceEngine = VoiceEngine.entries.firstOrNull { it.id == voiceEngineId } ?: VoiceEngine.GEMINI_LITE
+        val personaId = prefs.getString(KEY_PERSONA, AssistantPersona.PERSONAL.id)
+        val persona = AssistantPersona.entries.firstOrNull { it.id == personaId } ?: AssistantPersona.PERSONAL
 
         val geminiEnc = prefs.getString(KEY_GEMINI_API_KEY_ENC, "").orEmpty()
         val rawAssistantName = prefs.getString(KEY_ASSISTANT_NAME, "يزن").orEmpty().ifBlank { "يزن" }
@@ -179,7 +194,12 @@ class AppSettingsStore(context: Context) {
             agentGoogleSearchEnabled = prefs.getBoolean(KEY_AGENT_GOOGLE_SEARCH, true),
             agentAutoMemoryEnabled = prefs.getBoolean(KEY_AGENT_AUTO_MEMORY, true),
             agentShellEnabled = prefs.getBoolean(KEY_AGENT_SHELL, false),
-            mcpServersJson = prefs.getString(KEY_MCP_SERVERS_JSON, "[]").orEmpty().ifBlank { "[]" }
+            mcpServersJson = prefs.getString(KEY_MCP_SERVERS_JSON, "[]").orEmpty().ifBlank { "[]" },
+            persona = persona,
+            biometricLockEnabled = prefs.getBoolean(KEY_BIOMETRIC_LOCK, false),
+            dailyBriefEnabled = prefs.getBoolean(KEY_DAILY_BRIEF_ENABLED, false),
+            dailyBriefHour = prefs.getInt(KEY_DAILY_BRIEF_HOUR, 8).coerceIn(0, 23),
+            dailyBriefMinute = prefs.getInt(KEY_DAILY_BRIEF_MIN, 0).coerceIn(0, 59)
         )
     }
 
@@ -219,6 +239,11 @@ class AppSettingsStore(context: Context) {
             .putBoolean(KEY_AGENT_AUTO_MEMORY, state.agentAutoMemoryEnabled)
             .putBoolean(KEY_AGENT_SHELL, state.agentShellEnabled)
             .putString(KEY_MCP_SERVERS_JSON, state.mcpServersJson.ifBlank { "[]" })
+            .putString(KEY_PERSONA, state.persona.id)
+            .putBoolean(KEY_BIOMETRIC_LOCK, state.biometricLockEnabled)
+            .putBoolean(KEY_DAILY_BRIEF_ENABLED, state.dailyBriefEnabled)
+            .putInt(KEY_DAILY_BRIEF_HOUR, state.dailyBriefHour.coerceIn(0, 23))
+            .putInt(KEY_DAILY_BRIEF_MIN, state.dailyBriefMinute.coerceIn(0, 59))
             .apply()
     }
 
@@ -258,5 +283,10 @@ class AppSettingsStore(context: Context) {
         private const val KEY_AGENT_AUTO_MEMORY = "agent_auto_memory"
         private const val KEY_AGENT_SHELL = "agent_shell_enabled"
         private const val KEY_MCP_SERVERS_JSON = "mcp_servers_json"
+        private const val KEY_PERSONA = "assistant_persona"
+        private const val KEY_BIOMETRIC_LOCK = "biometric_lock_enabled"
+        private const val KEY_DAILY_BRIEF_ENABLED = "daily_brief_enabled"
+        private const val KEY_DAILY_BRIEF_HOUR = "daily_brief_hour"
+        private const val KEY_DAILY_BRIEF_MIN = "daily_brief_min"
     }
 }

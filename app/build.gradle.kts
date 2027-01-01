@@ -12,8 +12,8 @@ android {
         applicationId = "com.alisalah.mind"
         minSdk = 24
         targetSdk = 36
-        versionCode = 15
-        versionName = "5.0.0"
+        versionCode = 16
+        versionName = "6.0.0"
 
         ndk {
             abiFilters += listOf("arm64-v8a")
@@ -94,6 +94,7 @@ dependencies {
     implementation(libs.androidx.room.runtime)
     implementation(libs.kotlinx.coroutines.android)
     implementation(libs.kotlinx.coroutines.core)
+    implementation(libs.okhttp)
 
     ksp(libs.androidx.room.compiler)
 

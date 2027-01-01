@@ -46,6 +46,7 @@ import androidx.compose.material.icons.rounded.EditNote
 import androidx.compose.material.icons.rounded.Folder
 import androidx.compose.material.icons.rounded.LibraryBooks
 import androidx.compose.material.icons.rounded.LightMode
+import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.Menu
 import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material3.CircularProgressIndicator
@@ -87,12 +88,17 @@ import androidx.core.content.ContextCompat
 import androidx.core.content.FileProvider
 import androidx.core.view.WindowCompat
 import androidx.lifecycle.viewmodel.compose.viewModel
+import com.alisalah.mind.data.ingest.FileIngestHelper
+import com.alisalah.mind.data.live.LiveCallState
 import com.alisalah.mind.data.local.ChatSessionEntity
 import com.alisalah.mind.data.local.SourceType
 import com.alisalah.mind.data.local.ThemeMode
 import com.alisalah.mind.ui.components.AddKnowledgeSheet
 import com.alisalah.mind.ui.components.AudioRecordDialog
+import com.alisalah.mind.ui.components.BiometricGate
 import com.alisalah.mind.ui.components.ItemDetailSheet
+import com.alisalah.mind.ui.components.LiveCallOverlay
+import com.alisalah.mind.ui.theme.OneUiPillButton
 import com.alisalah.mind.ui.screens.ChatScreen
 import com.alisalah.mind.ui.screens.CollectionsScreen
 import com.alisalah.mind.ui.screens.LibraryScreen
@@ -163,6 +169,12 @@ private fun MindRootScaffold(vm: MindViewModel, isDark: Boolean) {
     val streamingSources by vm.streamingSources.collectAsState()
     val agentStatusText by vm.agentStatusText.collectAsState()
     val mcpServers by vm.mcpServers.collectAsState()
+    val liveCallState by vm.liveCallState.collectAsState()
+    val liveCallStatus by vm.liveCallStatus.collectAsState()
+    val liveUserTranscript by vm.liveUserTranscript.collectAsState()
+    val liveAssistantTranscript by vm.liveAssistantTranscript.collectAsState()
+    val liveIsMuted by vm.liveIsMuted.collectAsState()
+    val deepResearchStatus by vm.deepResearchStatus.collectAsState()
     val isBusy by vm.isBusy.collectAsState()
     val toastMessage by vm.toastMessage.collectAsState()
     val connectionTestStatus by vm.connectionTestStatus.collectAsState()
@@ -184,6 +196,47 @@ private fun MindRootScaffold(vm: MindViewModel, isDark: Boolean) {
     var pendingCollectionId by remember { mutableLongStateOf(1L) }
     var pendingCameraUri by remember { mutableStateOf<Uri?>(null) }
     var cameraForChat by remember { mutableStateOf(false) }
+    var cameraForLive by remember { mutableStateOf(false) }
+    var isAppUnlocked by remember(settings.biometricLockEnabled) {
+        mutableStateOf(!settings.biometricLockEnabled)
+    }
+
+    val liveMicPermLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
+        if (granted) vm.startLiveCall()
+        else vm.showToast("يلزم إذن الميكروفون لبدء المكالمة الحيّة")
+    }
+
+    val lifecycleOwner = androidx.compose.ui.platform.LocalLifecycleOwner.current
+    androidx.compose.runtime.DisposableEffect(lifecycleOwner, settings.biometricLockEnabled) {
+        val observer = androidx.lifecycle.LifecycleEventObserver { _, event ->
+            if (settings.biometricLockEnabled && event == androidx.lifecycle.Lifecycle.Event.ON_STOP) {
+                isAppUnlocked = false
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+    }
+
+    LaunchedEffect(isAppUnlocked, settings.biometricLockEnabled) {
+        if (settings.biometricLockEnabled && !isAppUnlocked) {
+            val act = context as? android.app.Activity ?: return@LaunchedEffect
+            if (BiometricGate.canAuthenticate(act)) {
+                BiometricGate.promptUnlock(
+                    activity = act,
+                    onSuccess = { isAppUnlocked = true },
+                    onError = { vm.showToast(it) }
+                )
+            } else {
+                isAppUnlocked = true
+            }
+        }
+    }
+
+    fun startLiveCallWithPerm() {
+        val hasPerm = ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED
+        if (hasPerm) vm.startLiveCall()
+        else liveMicPermLauncher.launch(Manifest.permission.RECORD_AUDIO)
+    }
 
     LaunchedEffect(toastMessage) {
         val msg = toastMessage ?: return@LaunchedEffect
@@ -212,11 +265,40 @@ private fun MindRootScaffold(vm: MindViewModel, isDark: Boolean) {
     val cameraLauncher = rememberLauncherForActivityResult(ActivityResultContracts.TakePicture()) { success ->
         val uri = pendingCameraUri
         val forChat = cameraForChat
+        val forLive = cameraForLive
         pendingCameraUri = null
         cameraForChat = false
+        cameraForLive = false
         if (success && uri != null) {
-            if (forChat) vm.attachChatUris(listOf(uri))
-            else vm.ingestUris(listOf(uri), pendingCollectionId, forcedSourceType = SourceType.IMAGE)
+            when {
+                forLive -> {
+                    val temp = File(context.cacheDir, "live_frame_${System.currentTimeMillis()}.jpg")
+                    runCatching {
+                        context.contentResolver.openInputStream(uri)?.use { ins ->
+                            temp.outputStream().use { out -> ins.copyTo(out) }
+                        }
+                        val bytes = FileIngestHelper.compressImageForUpload(temp)
+                        if (bytes != null) vm.sendLiveCameraFrame(bytes)
+                    }
+                    runCatching { temp.delete() }
+                }
+                forChat -> vm.attachChatUris(listOf(uri))
+                else -> vm.ingestUris(listOf(uri), pendingCollectionId, forcedSourceType = SourceType.IMAGE)
+            }
+        }
+    }
+
+    val liveImageFallbackPicker = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { uri ->
+        if (uri != null) {
+            val temp = File(context.cacheDir, "live_pick_${System.currentTimeMillis()}.jpg")
+            runCatching {
+                context.contentResolver.openInputStream(uri)?.use { ins ->
+                    temp.outputStream().use { out -> ins.copyTo(out) }
+                }
+                val bytes = FileIngestHelper.compressImageForUpload(temp)
+                if (bytes != null) vm.sendLiveCameraFrame(bytes)
+            }
+            runCatching { temp.delete() }
         }
     }
     val micPermissionLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
@@ -230,9 +312,10 @@ private fun MindRootScaffold(vm: MindViewModel, isDark: Boolean) {
         if (uri != null) vm.importBackup(uri)
     }
 
-    fun launchCamera(collectionId: Long, forChat: Boolean = false) {
+    fun launchCamera(collectionId: Long, forChat: Boolean = false, forLive: Boolean = false) {
         pendingCollectionId = collectionId
         cameraForChat = forChat
+        cameraForLive = forLive
         runCatching {
             val camDir = File(context.cacheDir, "camera").apply { mkdirs() }
             val file = File(camDir, "scan_${System.currentTimeMillis()}.jpg")
@@ -242,10 +325,14 @@ private fun MindRootScaffold(vm: MindViewModel, isDark: Boolean) {
         }.onFailure {
             pendingCameraUri = null
             cameraForChat = false
+            cameraForLive = false
             vm.showToast("لا يوجد تطبيق كاميرا يدعم الالتقاط المباشر — اختر صورة من المعرض بدلاً من ذلك.")
             runCatching {
-                if (forChat) chatImagePicker.launch(arrayOf("image/*"))
-                else imagePicker.launch(arrayOf("image/*"))
+                when {
+                    forLive -> liveImageFallbackPicker.launch("image/*")
+                    forChat -> chatImagePicker.launch(arrayOf("image/*"))
+                    else -> imagePicker.launch(arrayOf("image/*"))
+                }
             }
         }
     }
@@ -488,6 +575,8 @@ private fun MindRootScaffold(vm: MindViewModel, isDark: Boolean) {
                             onRemoveAttachment = vm::removePendingAttachment,
                             onOpenAddSheet = { showAddSheet = true },
                             onOpenSettings = { vm.selectTab(MainTab.SETTINGS) },
+                            onStartLiveCall = ::startLiveCallWithPerm,
+                            onSelectPersona = { p -> vm.updateSettings(settings.copy(persona = p)) },
                             onCopied = vm::showToast,
                             onVoiceError = vm::showToast
                         )
@@ -544,11 +633,15 @@ private fun MindRootScaffold(vm: MindViewModel, isDark: Boolean) {
                                     fileCatalogCount = fileCatalogCount,
                                     catalogSearchResults = catalogSearchResults,
                                     mcpServers = mcpServers,
+                                    deepResearchStatus = deepResearchStatus,
                                     onSaveSettings = vm::updateSettings,
                                     onAddMcpServer = vm::addOrUpdateMcpServer,
                                     onToggleMcpServer = vm::toggleMcpServer,
                                     onTestMcpServer = vm::testMcpServer,
                                     onDeleteMcpServer = vm::deleteMcpServer,
+                                    onStartLiveCall = ::startLiveCallWithPerm,
+                                    onStartDeepResearch = vm::startDeepResearch,
+                                    onCancelDeepResearch = vm::cancelDeepResearch,
                                     onToggleAlwaysOnVoice = vm::setAlwaysOnVoice,
                                     onSavePerson = vm::savePerson,
                                     onDeletePerson = vm::deletePerson,
@@ -713,6 +806,54 @@ private fun MindRootScaffold(vm: MindViewModel, isDark: Boolean) {
             onDelete = vm::deleteItem,
             onCopied = { vm.showToast("تم النسخ") }
         )
+    }
+
+    if (liveCallState != LiveCallState.IDLE) {
+        LiveCallOverlay(
+            assistantName = settings.assistantName,
+            callState = liveCallState,
+            statusText = liveCallStatus,
+            userTranscript = liveUserTranscript,
+            assistantTranscript = liveAssistantTranscript,
+            isMuted = liveIsMuted,
+            onToggleMute = vm::toggleLiveMute,
+            onSendCameraSnapshot = { launchCamera(1L, forChat = false, forLive = true) },
+            onEndCall = vm::endLiveCall
+        )
+    }
+
+    if (settings.biometricLockEnabled && !isAppUnlocked) {
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .background(if (isDark) Color.Black else Color(0xFFF2F2F7)),
+            contentAlignment = Alignment.Center
+        ) {
+            Column(
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(14.dp),
+                modifier = Modifier.padding(32.dp)
+            ) {
+                Icon(
+                    Icons.Rounded.Lock,
+                    contentDescription = null,
+                    tint = OneUiBlue,
+                    modifier = Modifier.size(48.dp)
+                )
+                Text("«عقلي» مقفل لحماية خصوصيتك", style = MaterialTheme.typography.titleLarge)
+                OneUiPillButton(
+                    text = "فتح بالبصمة أو رمز الهاتف",
+                    onClick = {
+                        val act = context as? android.app.Activity ?: return@OneUiPillButton
+                        BiometricGate.promptUnlock(
+                            activity = act,
+                            onSuccess = { isAppUnlocked = true },
+                            onError = { vm.showToast(it) }
+                        )
+                    }
+                )
+            }
+        }
     }
 }
 

@@ -1095,7 +1095,8 @@ class MindRepository(
         val systemInstruction = RagPromptBuilder.buildSystemInstruction(
             assistantName = settings.assistantName,
             strictMode = strictMode,
-            customInstructions = settings.customInstructions,
+            customInstructions = listOf(settings.persona.systemHint, settings.customInstructions)
+                .filter { it.isNotBlank() }.joinToString("\n"),
             nikoEnabled = settings.nikoEnabled
         ) + if (settings.agentModeEnabled && settings.providerType == ProviderType.GEMINI) {
             "\n\nأنت الآن في وضع الوكيل الذاتي المتقدم (Autonomous Agent):\n" +

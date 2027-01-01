@@ -53,6 +53,7 @@ import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.unit.dp
 import com.alisalah.mind.data.local.AppSettingsState
+import com.alisalah.mind.data.local.AssistantPersona
 import com.alisalah.mind.data.local.ProviderType
 import com.alisalah.mind.data.local.ThemeMode
 import com.alisalah.mind.data.local.VaultStats
@@ -512,6 +513,39 @@ fun SettingsScreen(
                     onCheckedChange = { onSaveSettings(settings.copy(strictModeDefault = it)) }
                 )
             }
+            OneUiSettingsDivider(startPadding = 16.dp)
+            Column(modifier = Modifier.padding(16.dp)) {
+                Text("الوضع/الشخصية النشطة", style = MaterialTheme.typography.titleSmall)
+                Spacer(Modifier.height(8.dp))
+                Row(
+                    modifier = Modifier.horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    AssistantPersona.entries.forEach { p ->
+                        OneUiChip(
+                            label = p.labelAr,
+                            selected = settings.persona == p,
+                            onClick = { onSaveSettings(settings.copy(persona = p)) }
+                        )
+                    }
+                }
+                Spacer(Modifier.height(12.dp))
+                Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text("قفل التطبيق بالبصمة / قفل الشاشة", style = MaterialTheme.typography.titleSmall)
+                        Text(
+                            "يحمي ذاكرتك الخاصة ومحادثاتك عند فتح التطبيق",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                    Spacer(Modifier.width(8.dp))
+                    OneUiSwitch(
+                        checked = settings.biometricLockEnabled,
+                        onCheckedChange = { onSaveSettings(settings.copy(biometricLockEnabled = it)) }
+                    )
+                }
+            }
         }
 
         // Theme
@@ -566,7 +600,7 @@ fun SettingsScreen(
         }
 
         Text(
-            "عقلي v5.0.0 • One UI • com.alisalah.mind",
+            "عقلي v6.0.0 • One UI • com.alisalah.mind",
             style = MaterialTheme.typography.labelSmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
             modifier = Modifier

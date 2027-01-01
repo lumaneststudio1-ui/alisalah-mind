@@ -15,6 +15,7 @@ class NikoBootReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent?) {
         if (intent?.action != Intent.ACTION_BOOT_COMPLETED) return
         val settings = AppSettingsStore(context).load()
+        com.alisalah.mind.data.agent.DailyBriefScheduler.scheduleIfEnabled(context)
         if (!settings.alwaysOnVoiceEnabled || !settings.voiceStartOnBoot) return
 
         // On Android 15+, background microphone FGS start from boot may be blocked by OS policy;

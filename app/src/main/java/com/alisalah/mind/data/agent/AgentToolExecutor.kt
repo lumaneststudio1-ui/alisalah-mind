@@ -146,6 +146,14 @@ class AgentToolExecutor(
                 )
             }
 
+            "open_app" -> {
+                val target = args.optString("app_name", "").trim()
+                AppIntegrationHelper.launchByNameOrPackage(context, target).fold(
+                    onSuccess = { ToolExecutionResult(it) },
+                    onFailure = { ToolExecutionResult(it.message ?: "تعذر فتح التطبيق") }
+                )
+            }
+
             "fetch_web_page" -> {
                 val url = args.optString("url", "").trim()
                 WebArticleExtractor.fetch(url).fold(

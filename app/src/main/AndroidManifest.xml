@@ -29,6 +29,11 @@
         <intent>
             <action android:name="android.media.action.IMAGE_CAPTURE" />
         </intent>
+        <package android:name="com.hisabati.app" />
+        <package android:name="com.hisabati" />
+        <package android:name="com.alisalah.gallery" />
+        <package android:name="com.alisalah.player" />
+        <package android:name="com.alisalah.wird" />
     </queries>
     <uses-feature android:name="android.hardware.microphone" android:required="false" />
     <uses-feature android:name="android.hardware.camera" android:required="false" />
@@ -145,6 +150,10 @@
                 <action android:name="android.intent.action.BOOT_COMPLETED" />
             </intent-filter>
         </receiver>
+
+        <receiver
+            android:name=".data.agent.DailyBriefReceiver"
+            android:exported="false" />
 
         <provider
             android:name="androidx.core.content.FileProvider"

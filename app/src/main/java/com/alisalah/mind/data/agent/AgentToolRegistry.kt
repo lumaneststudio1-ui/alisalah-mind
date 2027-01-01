@@ -98,6 +98,14 @@ object AgentToolRegistry {
                 required = listOf("name")
             )
         )
+        arr.put(
+            fn(
+                name = "open_app",
+                description = "Opens an installed Android app (including user's companion apps like محاسبي AI, معرضي, مشغّلي, وِرد) by name or package.",
+                props = JSONObject().put("app_name", strProp("App display name or package name")),
+                required = listOf("app_name")
+            )
+        )
         if (!strictMode) {
             arr.put(
                 fn(
@@ -195,6 +203,7 @@ object AgentToolRegistry {
             "get_device_status" -> "📱 يفحص حالة الجهاز..."
             "get_recent_notifications" -> "🔔 يقرأ الإشعارات الأخيرة..."
             "find_contact_profile" -> "👤 يبحث في جهات الاتصال..."
+            "open_app" -> "🚀 يفتح التطبيق..."
             "fetch_web_page" -> "🌐 يقرأ صفحة ويب..."
             "prepare_phone_action" -> "✅ يجهّز بطاقة تأكيد الإجراء..."
             "read_current_screen" -> "👁️ يقرأ الشاشة الحالية..."

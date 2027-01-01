@@ -5,9 +5,13 @@ import android.net.Uri
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.alisalah.mind.MindApp
+import com.alisalah.mind.data.agent.DailyBriefScheduler
+import com.alisalah.mind.data.agent.DeepResearchClient
 import com.alisalah.mind.data.ai.AiOutcome
 import com.alisalah.mind.data.ai.AiProviderFactory
 import com.alisalah.mind.data.ai.GeminiTtsClient
+import com.alisalah.mind.data.live.GeminiLiveCallManager
+import com.alisalah.mind.data.live.LiveCallState
 import com.alisalah.mind.data.local.VoiceEngine
 import com.alisalah.mind.data.mcp.McpClient
 import com.alisalah.mind.data.mcp.McpJsonCodec
@@ -90,6 +94,20 @@ class MindViewModel(application: Application) : AndroidViewModel(application) {
 
     private val _mcpServers = MutableStateFlow(McpJsonCodec.deserialize(_settings.value.mcpServersJson))
     val mcpServers: StateFlow<List<McpServerConfig>> = _mcpServers.asStateFlow()
+
+    // Phase 3: Live Voice/Vision Call Manager (Gemini 3.8 Live)
+    val liveCallManager = GeminiLiveCallManager(app, app.database.mindDao(), repo)
+    val liveCallState: StateFlow<LiveCallState> = liveCallManager.callState
+    val liveCallStatus: StateFlow<String> = liveCallManager.statusText
+    val liveUserTranscript: StateFlow<String> = liveCallManager.userTranscript
+    val liveAssistantTranscript: StateFlow<String> = liveCallManager.assistantTranscript
+    val liveIsMuted: StateFlow<Boolean> = liveCallManager.isMuted
+
+    // Phase 4: Deep Research background agent state
+    private val _deepResearchStatus = MutableStateFlow<String?>(null)
+    val deepResearchStatus: StateFlow<String?> = _deepResearchStatus.asStateFlow()
+    private var deepResearchJob: Job? = null
+    private var deepResearchCancel = AtomicBoolean(false)
 
     private val _pendingAttachments = MutableStateFlow<List<InlineAttachmentPreview>>(emptyList())
     val pendingAttachments: StateFlow<List<InlineAttachmentPreview>> = _pendingAttachments.asStateFlow()
@@ -632,9 +650,21 @@ class MindViewModel(application: Application) : AndroidViewModel(application) {
 
     // --- Settings & Backup ---
     fun updateSettings(newState: AppSettingsState) {
+        val prev = _settings.value
         _settings.value = newState
         settingsStore.save(newState)
         _connectionTestStatus.value = null
+        if (prev.dailyBriefEnabled != newState.dailyBriefEnabled ||
+            prev.dailyBriefHour != newState.dailyBriefHour ||
+            prev.dailyBriefMinute != newState.dailyBriefMinute
+        ) {
+            DailyBriefScheduler.scheduleOrCancel(
+                app,
+                newState.dailyBriefEnabled,
+                newState.dailyBriefHour,
+                newState.dailyBriefMinute
+            )
+        }
     }
 
     fun testAiConnection() {
@@ -870,8 +900,63 @@ class MindViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
+    fun startLiveCall() {
+        if (isVoiceRunning.value) setAlwaysOnVoice(false) // release microphone cleanly
+        liveCallManager.startCall(_settings.value)
+    }
+
+    fun toggleLiveMute() = liveCallManager.toggleMute()
+
+    fun sendLiveCameraFrame(jpegBytes: ByteArray) = liveCallManager.sendVisionFrame(jpegBytes)
+
+    fun endLiveCall() = liveCallManager.stopCall()
+
+    fun startDeepResearch(topic: String) {
+        cancelDeepResearch()
+        val cancelFlag = AtomicBoolean(false)
+        deepResearchCancel = cancelFlag
+        deepResearchJob = viewModelScope.launch {
+            _deepResearchStatus.value = "جارٍ بدء البحث المعمّق..."
+            val res = DeepResearchClient.runBackgroundResearch(
+                apiKey = _settings.value.geminiApiKey,
+                topic = topic,
+                cancelled = cancelFlag,
+                onStatus = { _deepResearchStatus.value = it }
+            )
+            when (res) {
+                is AiOutcome.Error -> {
+                    if (!cancelFlag.get()) showToast(res.messageAr)
+                }
+                is AiOutcome.Success -> {
+                    val saved = repo.addTextKnowledgeSmart(
+                        title = "بحث معمّق: ${topic.trim().take(50)}",
+                        content = res.value,
+                        collectionId = 4L,
+                        sourceType = SourceType.NOTE,
+                        tags = "بحث معمّق,تقرير",
+                        autoOrganize = true,
+                        allowAutoCategorize = false
+                    )
+                    showToast("اكتمل التقرير وحُفظ في «دراسة ومراجع» ✓")
+                    syncEmbeddingsSilently()
+                    openItemById(saved.itemId)
+                }
+            }
+            if (deepResearchCancel === cancelFlag) _deepResearchStatus.value = null
+        }
+    }
+
+    fun cancelDeepResearch() {
+        deepResearchCancel.set(true)
+        deepResearchJob?.cancel()
+        deepResearchJob = null
+        _deepResearchStatus.value = null
+    }
+
     override fun onCleared() {
         stopVoicePreview()
+        cancelDeepResearch()
+        liveCallManager.release()
         super.onCleared()
     }
 
