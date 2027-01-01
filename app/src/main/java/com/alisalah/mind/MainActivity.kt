@@ -157,6 +157,7 @@ private fun MindRootScaffold(vm: MindViewModel, isDark: Boolean) {
     val librarySourceFilter by vm.librarySourceFilter.collectAsState()
     val librarySort by vm.librarySort.collectAsState()
     val vaultStats by vm.vaultStats.collectAsState()
+    val embeddedChunkCount by vm.embeddedChunkCount.collectAsState()
     val isSending by vm.isSending.collectAsState()
     val streamingText by vm.streamingText.collectAsState()
     val streamingSources by vm.streamingSources.collectAsState()
@@ -579,10 +580,12 @@ private fun MindRootScaffold(vm: MindViewModel, isDark: Boolean) {
                                 SettingsScreen(
                                     settings = settings,
                                     stats = vaultStats,
+                                    embeddedChunkCount = embeddedChunkCount,
                                     connectionTestStatus = connectionTestStatus,
                                     isPreviewingVoice = isPreviewingVoice,
                                     onSaveSettings = vm::updateSettings,
                                     onTestConnection = vm::testAiConnection,
+                                    onIndexEmbeddings = vm::indexSemanticEmbeddings,
                                     onPreviewVoice = vm::previewVoice,
                                     onStopVoicePreview = vm::stopVoicePreview,
                                     onDesignVoice = vm::designCustomVoice,

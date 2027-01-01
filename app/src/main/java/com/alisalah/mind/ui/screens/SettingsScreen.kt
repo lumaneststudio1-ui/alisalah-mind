@@ -70,10 +70,12 @@ import com.alisalah.mind.ui.theme.oneUiBadgeColors
 fun SettingsScreen(
     settings: AppSettingsState,
     stats: VaultStats,
+    embeddedChunkCount: Int,
     connectionTestStatus: String?,
     isPreviewingVoice: Boolean,
     onSaveSettings: (AppSettingsState) -> Unit,
     onTestConnection: () -> Unit,
+    onIndexEmbeddings: () -> Unit,
     onPreviewVoice: (AppSettingsState) -> Unit,
     onStopVoicePreview: () -> Unit,
     onDesignVoice: (displayName: String, description: String, gender: String) -> Unit,
@@ -179,6 +181,40 @@ fun SettingsScreen(
                     leadingIcon = Icons.Rounded.Refresh,
                     accentColor = orange.tint,
                     onClick = onProcessPending,
+                    modifier = Modifier.fillMaxWidth()
+                )
+            }
+            Spacer(Modifier.height(14.dp))
+            OneUiSettingsDivider(startPadding = 0.dp)
+            Spacer(Modifier.height(12.dp))
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Text("البحث الدلالي الذكي (Gemini)", style = MaterialTheme.typography.titleSmall)
+                    Text(
+                        "يفهم المعنى حتى لو تغيّرت الكلمات • $embeddedChunkCount / ${stats.totalChunks} مقطع مفهرس (مجاني في Free Tier)",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+                Spacer(Modifier.width(8.dp))
+                OneUiSwitch(
+                    checked = settings.semanticSearchEnabled,
+                    onCheckedChange = { onSaveSettings(settings.copy(semanticSearchEnabled = it)) }
+                )
+            }
+            if (settings.semanticSearchEnabled && stats.totalChunks > 0) {
+                Spacer(Modifier.height(10.dp))
+                val allEmbedded = embeddedChunkCount >= stats.totalChunks
+                OneUiPillButton(
+                    text = if (allEmbedded) "جميع المقاطع مفهرسة دلالياً ✓"
+                    else "فهرسة البحث الدلالي الآن (${stats.totalChunks - embeddedChunkCount} متبقٍ)",
+                    leadingIcon = Icons.Rounded.AutoAwesome,
+                    filled = !allEmbedded,
+                    accentColor = blue.tint,
+                    onClick = onIndexEmbeddings,
                     modifier = Modifier.fillMaxWidth()
                 )
             }
@@ -509,7 +545,7 @@ fun SettingsScreen(
         }
 
         Text(
-            "عقلي v4.3.2 • One UI • com.alisalah.mind",
+            "عقلي v4.4.0 • One UI • com.alisalah.mind",
             style = MaterialTheme.typography.labelSmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
             modifier = Modifier

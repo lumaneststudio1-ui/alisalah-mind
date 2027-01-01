@@ -51,7 +51,9 @@ data class AppSettingsState(
     val voiceEngine: VoiceEngine = VoiceEngine.GEMINI_LITE,
     val geminiTtsVoice: String = DEFAULT_TTS_VOICE,
     val geminiTtsStyle: String = DEFAULT_TTS_STYLE,
-    val voiceFallbackToDevice: Boolean = true
+    val voiceFallbackToDevice: Boolean = true,
+    // Hybrid Semantic Search (Gemini Embedding 001 + local BM25 RRF)
+    val semanticSearchEnabled: Boolean = true
 ) {
     val canUseGeminiTts: Boolean
         get() = voiceEngine != VoiceEngine.DEVICE && geminiApiKey.isNotBlank()
@@ -162,7 +164,8 @@ class AppSettingsStore(context: Context) {
                 .orEmpty().ifBlank { AppSettingsState.DEFAULT_TTS_VOICE },
             geminiTtsStyle = prefs.getString(KEY_GEMINI_TTS_STYLE, AppSettingsState.DEFAULT_TTS_STYLE)
                 .orEmpty(),
-            voiceFallbackToDevice = prefs.getBoolean(KEY_VOICE_FALLBACK_DEVICE, true)
+            voiceFallbackToDevice = prefs.getBoolean(KEY_VOICE_FALLBACK_DEVICE, true),
+            semanticSearchEnabled = prefs.getBoolean(KEY_SEMANTIC_SEARCH, true)
         )
     }
 
@@ -195,6 +198,7 @@ class AppSettingsStore(context: Context) {
             .putString(KEY_GEMINI_TTS_VOICE, state.geminiTtsVoice.trim().ifBlank { AppSettingsState.DEFAULT_TTS_VOICE })
             .putString(KEY_GEMINI_TTS_STYLE, state.geminiTtsStyle.trim())
             .putBoolean(KEY_VOICE_FALLBACK_DEVICE, state.voiceFallbackToDevice)
+            .putBoolean(KEY_SEMANTIC_SEARCH, state.semanticSearchEnabled)
             .apply()
     }
 
@@ -227,5 +231,6 @@ class AppSettingsStore(context: Context) {
         private const val KEY_GEMINI_TTS_VOICE = "gemini_tts_voice"
         private const val KEY_GEMINI_TTS_STYLE = "gemini_tts_style"
         private const val KEY_VOICE_FALLBACK_DEVICE = "voice_fallback_device"
+        private const val KEY_SEMANTIC_SEARCH = "semantic_search_enabled"
     }
 }

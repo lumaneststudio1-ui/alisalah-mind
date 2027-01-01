@@ -67,6 +67,15 @@ interface MindDao {
     @Query("SELECT COUNT(*) FROM knowledge_chunks")
     fun observeChunkCount(): Flow<Int>
 
+    @Query("SELECT COUNT(*) FROM knowledge_chunks WHERE embeddingModel = :model AND embeddingBlob IS NOT NULL")
+    fun observeEmbeddedChunkCount(model: String): Flow<Int>
+
+    @Query("SELECT * FROM knowledge_chunks WHERE embeddingModel IS NULL OR embeddingModel != :model OR embeddingBlob IS NULL")
+    suspend fun getUnembeddedChunks(model: String): List<KnowledgeChunkEntity>
+
+    @Query("UPDATE knowledge_chunks SET embeddingBlob = :blob, embeddingModel = :model WHERE id = :chunkId")
+    suspend fun updateChunkEmbedding(chunkId: Long, blob: ByteArray, model: String)
+
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun insertChunks(chunks: List<KnowledgeChunkEntity>)
 

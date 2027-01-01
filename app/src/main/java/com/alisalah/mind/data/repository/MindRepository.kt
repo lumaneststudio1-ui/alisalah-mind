@@ -6,6 +6,7 @@ import com.alisalah.mind.data.ai.AiAnswerRequest
 import com.alisalah.mind.data.ai.AiOutcome
 import com.alisalah.mind.data.ai.AiProviderFactory
 import com.alisalah.mind.data.ai.AttachmentKind
+import com.alisalah.mind.data.ai.GeminiEmbeddingClient
 import com.alisalah.mind.data.ai.InlineAttachment
 import com.alisalah.mind.data.local.CitedSource
 import com.alisalah.mind.data.ingest.FileIngestHelper
@@ -30,6 +31,8 @@ import com.alisalah.mind.data.niko.RootBridge
 import com.alisalah.mind.data.rag.ArabicTextNormalizer
 import com.alisalah.mind.data.rag.LocalRetriever
 import com.alisalah.mind.data.rag.RagPromptBuilder
+import com.alisalah.mind.data.rag.RetrievedChunk
+import com.alisalah.mind.data.rag.SemanticVectorMath
 import com.alisalah.mind.data.rag.TextChunker
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
@@ -53,6 +56,8 @@ class MindRepository(
     val itemsFlow: Flow<List<KnowledgeItemEntity>> = dao.observeAllItems()
     val sessionsFlow: Flow<List<ChatSessionEntity>> = dao.observeSessions()
     val chunkCountFlow: Flow<Int> = dao.observeChunkCount()
+    val embeddedChunkCountFlow: Flow<Int> =
+        dao.observeEmbeddedChunkCount(SemanticVectorMath.EMBEDDING_STORAGE_KEY)
     val peopleFlow: Flow<List<PersonProfileEntity>> = dao.observePeople()
     val recentEventsFlow: Flow<List<CapturedEventEntity>> = dao.observeRecentEvents()
     val fileCatalogCountFlow: Flow<Int> = dao.observeFileCatalogCount()
@@ -73,6 +78,39 @@ class MindRepository(
             val all = dao.getAllCatalogFiles()
             FileCatalogSearcher.search(query, all, limit = limit)
         }
+
+    suspend fun indexMissingEmbeddings(
+        settings: AppSettingsState,
+        maxChunks: Int = Int.MAX_VALUE
+    ): Result<Int> = withContext(Dispatchers.IO) {
+        if (settings.geminiApiKey.isBlank()) {
+            return@withContext Result.failure(IllegalStateException("أضف مفتاح Gemini API أولاً لتشغيل البحث الدلالي"))
+        }
+        if (!FileIngestHelper.isOnline(context)) {
+            return@withContext Result.failure(IllegalStateException("لا يوجد اتصال بالإنترنت حالياً"))
+        }
+        val missing = dao.getUnembeddedChunks(SemanticVectorMath.EMBEDDING_STORAGE_KEY).take(maxChunks)
+        if (missing.isEmpty()) return@withContext Result.success(0)
+
+        var indexed = 0
+        for (batch in missing.chunked(GeminiEmbeddingClient.MAX_BATCH_SIZE)) {
+            val docs = batch.map { c -> c.title to "${c.title}\n${c.content}" }
+            when (val res = GeminiEmbeddingClient.embedDocumentsBatch(settings.geminiApiKey, docs)) {
+                is AiOutcome.Error -> {
+                    return@withContext if (indexed > 0) Result.success(indexed)
+                    else Result.failure(IllegalStateException(res.messageAr))
+                }
+                is AiOutcome.Success -> {
+                    res.value.forEachIndexed { i, vec ->
+                        val blob = SemanticVectorMath.encodeFloatsLittleEndian(vec)
+                        dao.updateChunkEmbedding(batch[i].id, blob, SemanticVectorMath.EMBEDDING_STORAGE_KEY)
+                        indexed++
+                    }
+                }
+            }
+        }
+        Result.success(indexed)
+    }
 
     // --- Niko People & Device Context ---
     suspend fun savePerson(person: PersonProfileEntity): Long = withContext(Dispatchers.IO) {
@@ -749,7 +787,7 @@ class MindRepository(
             )
         }
 
-        // 1) Local hybrid Arabic retrieval (with complete personal/pinned context on identity queries)
+        // 1) Hybrid retrieval: Arabic BM25 + complete personal/pinned context on identity queries + Gemini Semantic RRF
         val candidateChunks = if (collectionFilterId != null) {
             dao.getChunksByCollection(collectionFilterId)
         } else {
@@ -762,13 +800,58 @@ class MindRepository(
         val personalColId = if (isIdentity && collectionFilterId == null) {
             dao.getAllCollections().firstOrNull { it.name.contains("شخصي") }?.id ?: 2L
         } else null
-        val retrieved = LocalRetriever.retrieve(
+        val targetTopK = if (isIdentity) 10 else 6
+        val bm25Retrieved = LocalRetriever.retrieve(
             query = cleanQuestion,
             chunks = candidateChunks,
-            topK = if (isIdentity) 10 else 6,
+            topK = targetTopK,
             pinnedItemIds = pinnedIds,
             personalCollectionId = personalColId
         )
+
+        val embeddedCandidates = if (
+            settings.semanticSearchEnabled &&
+            settings.geminiApiKey.isNotBlank() &&
+            FileIngestHelper.isOnline(context)
+        ) {
+            candidateChunks.filter {
+                it.embeddingModel == SemanticVectorMath.EMBEDDING_STORAGE_KEY && it.embeddingBlob != null
+            }
+        } else emptyList()
+
+        val retrieved = if (embeddedCandidates.isNotEmpty()) {
+            when (val qEmb = GeminiEmbeddingClient.embedQuery(settings.geminiApiKey, cleanQuestion)) {
+                is AiOutcome.Error -> bm25Retrieved
+                is AiOutcome.Success -> {
+                    val qVec = qEmb.value
+                    val semanticHits = embeddedCandidates.mapNotNull { chunk ->
+                        val cVec = SemanticVectorMath.decodeFloatsLittleEndian(chunk.embeddingBlob)
+                            ?: return@mapNotNull null
+                        val sim = SemanticVectorMath.dotProduct(qVec, cVec)
+                        if (sim >= 0.42) RetrievedChunk(chunk = chunk, score = sim, matchedTerms = 0)
+                        else null
+                    }
+                        .sortedByDescending { it.score }
+                        .take(targetTopK * 2)
+
+                    if (semanticHits.isEmpty()) bm25Retrieved
+                    else {
+                        val guaranteedFirst = if (isIdentity) {
+                            bm25Retrieved.filter {
+                                it.chunk.itemId in pinnedIds ||
+                                    (personalColId != null && it.chunk.collectionId == personalColId)
+                            }
+                        } else emptyList()
+                        SemanticVectorMath.fuseWithRrf(
+                            bm25 = bm25Retrieved,
+                            semantic = semanticHits,
+                            guaranteedFirst = guaranteedFirst,
+                            topK = targetTopK
+                        )
+                    }
+                }
+            }
+        } else bm25Retrieved
         val citedSources = RagPromptBuilder.toCitedSources(retrieved)
         val sourcesJson = RagPromptBuilder.serializeSources(citedSources)
         onSourcesReady(citedSources)

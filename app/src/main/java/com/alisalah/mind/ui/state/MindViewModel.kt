@@ -132,6 +132,9 @@ class MindViewModel(application: Application) : AndroidViewModel(application) {
     val chunkCount: StateFlow<Int> = repo.chunkCountFlow
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), 0)
 
+    val embeddedChunkCount: StateFlow<Int> = repo.embeddedChunkCountFlow
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), 0)
+
     val people: StateFlow<List<PersonProfileEntity>> = repo.peopleFlow
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
 
@@ -402,6 +405,7 @@ class MindViewModel(application: Application) : AndroidViewModel(application) {
         viewModelScope.launch {
             repo.addTextKnowledge(title, content, collectionId, sourceType, tags)
             showToast("تمت الإضافة والفهرسة بنجاح ✓")
+            syncEmbeddingsSilently()
         }
     }
 
@@ -419,6 +423,7 @@ class MindViewModel(application: Application) : AndroidViewModel(application) {
                 tags = tags
             )
             showToast("تم حفظ السؤال والجواب ✓")
+            syncEmbeddingsSilently()
         }
     }
 
@@ -489,6 +494,7 @@ class MindViewModel(application: Application) : AndroidViewModel(application) {
             repo.updateItem(item)
             _openedItem.value = repo.getItemById(item.id)
             showToast("تم حفظ التعديلات ✓")
+            syncEmbeddingsSilently()
         }
     }
 
@@ -711,6 +717,29 @@ class MindViewModel(application: Application) : AndroidViewModel(application) {
             } finally {
                 _isBusy.value = false
             }
+        }
+    }
+
+    fun indexSemanticEmbeddings() {
+        viewModelScope.launch {
+            _isBusy.value = true
+            try {
+                repo.indexMissingEmbeddings(_settings.value).fold(
+                    onSuccess = { count ->
+                        if (count == 0) showToast("جميع المقاطع مفهرسة دلالياً بالفعل ✓")
+                        else showToast("تمت فهرسة $count مقطع للبحث الدلالي الذكي ✓")
+                    },
+                    onFailure = { showToast(it.message ?: "تعذرت فهرسة البحث الدلالي") }
+                )
+            } finally { _isBusy.value = false }
+        }
+    }
+
+    private fun syncEmbeddingsSilently() {
+        val current = _settings.value
+        if (!current.semanticSearchEnabled || current.geminiApiKey.isBlank()) return
+        viewModelScope.launch {
+            repo.indexMissingEmbeddings(current, maxChunks = 40)
         }
     }
 
