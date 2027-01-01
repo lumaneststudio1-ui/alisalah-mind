@@ -26,6 +26,7 @@ import com.alisalah.mind.data.niko.NikoActionExecutor
 import com.alisalah.mind.data.niko.NikoActionType
 import com.alisalah.mind.data.niko.NikoVoiceService
 import com.alisalah.mind.data.niko.RootBridge
+import com.alisalah.mind.data.repository.InlineAttachmentPreview
 import com.alisalah.mind.data.rag.ArabicTextNormalizer
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.Job
@@ -75,6 +76,9 @@ class MindViewModel(application: Application) : AndroidViewModel(application) {
 
     private val _streamingSources = MutableStateFlow<List<CitedSource>>(emptyList())
     val streamingSources: StateFlow<List<CitedSource>> = _streamingSources.asStateFlow()
+
+    private val _pendingAttachments = MutableStateFlow<List<InlineAttachmentPreview>>(emptyList())
+    val pendingAttachments: StateFlow<List<InlineAttachmentPreview>> = _pendingAttachments.asStateFlow()
 
     private var activeSendJob: Job? = null
 
@@ -284,16 +288,43 @@ class MindViewModel(application: Application) : AndroidViewModel(application) {
         _streamingSources.value = emptyList()
     }
 
+    fun attachChatUris(uris: List<Uri>) {
+        if (uris.isEmpty()) return
+        viewModelScope.launch {
+            _isBusy.value = true
+            try {
+                val added = mutableListOf<InlineAttachmentPreview>()
+                for (uri in uris) {
+                    repo.prepareChatAttachment(uri).onSuccess { added.add(it) }
+                }
+                if (added.isNotEmpty()) {
+                    _pendingAttachments.value = (_pendingAttachments.value + added).take(5)
+                    showToast("تم إرفاق ${added.size} عنصر للرسالة ✓")
+                } else {
+                    showToast("تعذر قراءة الملف المرفق")
+                }
+            } finally { _isBusy.value = false }
+        }
+    }
+
+    fun removePendingAttachment(id: String) {
+        _pendingAttachments.value = _pendingAttachments.value.filterNot { it.id == id }
+    }
+
     fun sendChatMessage(question: String, skipUserInsert: Boolean = false) {
         val trimmed = question.trim()
-        if (trimmed.isEmpty() || _isSending.value) return
+        val attachmentsToSend = if (skipUserInsert) emptyList() else _pendingAttachments.value
+        if ((trimmed.isEmpty() && attachmentsToSend.isEmpty()) || _isSending.value) return
+        if (!skipUserInsert && attachmentsToSend.isNotEmpty()) {
+            _pendingAttachments.value = emptyList()
+        }
         activeSendJob = viewModelScope.launch {
             _isSending.value = true
             _streamingText.value = ""
             _streamingSources.value = emptyList()
             try {
                 val sId = _activeSessionId.value ?: repo.createSession(
-                    title = trimmed.take(40),
+                    title = trimmed.ifBlank { attachmentsToSend.firstOrNull()?.displayName ?: "محادثة" }.take(40),
                     collectionFilterId = _chatCollectionFilterId.value,
                     strictMode = _chatStrictMode.value
                 ).also { _activeSessionId.value = it }
@@ -305,6 +336,7 @@ class MindViewModel(application: Application) : AndroidViewModel(application) {
                     strictMode = _chatStrictMode.value,
                     settings = _settings.value,
                     skipUserInsert = skipUserInsert,
+                    attachments = attachmentsToSend,
                     onSourcesReady = { srcs -> _streamingSources.value = srcs },
                     onStreamText = { text -> _streamingText.value = text }
                 )

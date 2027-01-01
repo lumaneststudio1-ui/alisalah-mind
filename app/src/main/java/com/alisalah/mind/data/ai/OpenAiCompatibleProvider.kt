@@ -128,7 +128,37 @@ class OpenAiCompatibleProvider(
         if (request.systemInstruction.isNotBlank()) {
             put(JSONObject().put("role", "system").put("content", request.systemInstruction))
         }
-        put(JSONObject().put("role", "user").put("content", request.userPrompt))
+        val images = request.attachments.filter { it.kind == AttachmentKind.IMAGE && it.bytes != null }
+        val textDocs = request.attachments.filter { it.kind == AttachmentKind.TEXT_DOC && !it.extractedText.isNullOrBlank() }
+        val fullText = buildString {
+            if (textDocs.isNotEmpty()) {
+                append("=== ملفات مرفقة في هذه الرسالة ===\n")
+                textDocs.forEach { doc ->
+                    append("الملف: ${doc.displayName}\n")
+                    append(doc.extractedText!!.take(20_000))
+                    append("\n---\n")
+                }
+                append("\n")
+            }
+            append(request.userPrompt)
+        }
+        if (images.isEmpty()) {
+            put(JSONObject().put("role", "user").put("content", fullText))
+        } else {
+            val parts = JSONArray().apply {
+                put(JSONObject().put("type", "text").put("text", fullText))
+                images.forEach { img ->
+                    val b64 = android.util.Base64.encodeToString(img.bytes, android.util.Base64.NO_WRAP)
+                    val mime = img.mimeType.ifBlank { "image/jpeg" }
+                    put(
+                        JSONObject()
+                            .put("type", "image_url")
+                            .put("image_url", JSONObject().put("url", "data:$mime;base64,$b64"))
+                    )
+                }
+            }
+            put(JSONObject().put("role", "user").put("content", parts))
+        }
     }
 
     override suspend fun extractFromImage(

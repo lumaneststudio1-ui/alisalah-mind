@@ -29,10 +29,16 @@ import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.ArrowUpward
+import androidx.compose.material.icons.rounded.AudioFile
 import androidx.compose.material.icons.rounded.BookmarkBorder
+import androidx.compose.material.icons.rounded.CameraAlt
+import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.ContentCopy
+import androidx.compose.material.icons.rounded.Description
 import androidx.compose.material.icons.rounded.EditNote
+import androidx.compose.material.icons.rounded.Image
 import androidx.compose.material.icons.rounded.KeyboardArrowDown
+import androidx.compose.material.icons.rounded.LibraryBooks
 import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.Menu
 import androidx.compose.material.icons.rounded.Mic
@@ -41,6 +47,16 @@ import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Stop
 import androidx.compose.material.icons.rounded.VolumeOff
 import androidx.compose.material.icons.rounded.VolumeUp
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.ui.layout.ContentScale
+import com.alisalah.mind.data.ai.AttachmentKind
+import com.alisalah.mind.data.niko.FileCatalogSearcher
+import com.alisalah.mind.data.repository.InlineAttachmentPreview
+import com.alisalah.mind.ui.components.rememberVaultImage
+import com.alisalah.mind.ui.theme.OneUiIconBadge
+import com.alisalah.mind.ui.theme.oneUiBadgeColors
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -100,6 +116,7 @@ fun ChatScreen(
     isVoiceRunning: Boolean,
     streamingText: String,
     streamingSources: List<CitedSource>,
+    pendingAttachments: List<InlineAttachmentPreview>,
     onOpenDrawer: () -> Unit,
     onSelectCollectionFilter: (Long?) -> Unit,
     onToggleStrictMode: (Boolean) -> Unit,
@@ -110,6 +127,11 @@ fun ChatScreen(
     onOpenSource: (Long) -> Unit,
     onExecuteAction: (NikoAction) -> Unit,
     onSaveMessageToVault: (String, Boolean) -> Unit,
+    onAttachCamera: () -> Unit,
+    onAttachImage: () -> Unit,
+    onAttachFile: () -> Unit,
+    onAttachAudio: () -> Unit,
+    onRemoveAttachment: (String) -> Unit,
     onOpenAddSheet: () -> Unit,
     onOpenSettings: () -> Unit,
     onCopied: (String) -> Unit,
@@ -122,6 +144,7 @@ fun ChatScreen(
 
     var inputText by remember { mutableStateOf("") }
     var showScopeSheet by remember { mutableStateOf(false) }
+    var showAttachSheet by remember { mutableStateOf(false) }
     var openedSourcesList by remember { mutableStateOf<List<CitedSource>?>(null) }
     var speakingMsgId by remember { mutableStateOf<Long?>(null) }
     val listState = rememberLazyListState()
@@ -149,6 +172,66 @@ fun ChatScreen(
         val total = messages.size + if (isSending) 1 else 0
         if (total > 0) {
             runCatching { listState.scrollToItem(total - 1) }
+        }
+    }
+
+    // ChatGPT-style Direct Attach Sheet (Camera / Photo / File / Audio + optional Permanent Vault shortcut)
+    if (showAttachSheet) {
+        val blue = oneUiBadgeColors("blue")
+        val orange = oneUiBadgeColors("orange")
+        val green = oneUiBadgeColors("green")
+        val pink = oneUiBadgeColors("pink")
+        ModalBottomSheet(
+            onDismissRequest = { showAttachSheet = false },
+            containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
+            shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp)
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 20.dp)
+                    .padding(bottom = 26.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                Text("إرفاق في المحادثة", style = MaterialTheme.typography.titleLarge)
+                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    AttachGridTile("كاميرا", Icons.Rounded.CameraAlt, orange.tint, orange.background, Modifier.weight(1f)) {
+                        showAttachSheet = false
+                        onAttachCamera()
+                    }
+                    AttachGridTile("صورة", Icons.Rounded.Image, blue.tint, blue.background, Modifier.weight(1f)) {
+                        showAttachSheet = false
+                        onAttachImage()
+                    }
+                    AttachGridTile("ملف", Icons.Rounded.Description, green.tint, green.background, Modifier.weight(1f)) {
+                        showAttachSheet = false
+                        onAttachFile()
+                    }
+                    AttachGridTile("صوت", Icons.Rounded.AudioFile, pink.tint, pink.background, Modifier.weight(1f)) {
+                        showAttachSheet = false
+                        onAttachAudio()
+                    }
+                }
+                OneUiCard(
+                    onClick = {
+                        showAttachSheet = false
+                        onOpenAddSheet()
+                    },
+                    color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                    corner = 18.dp,
+                    contentPadding = PaddingValues(horizontal = 14.dp, vertical = 12.dp),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Icon(Icons.Rounded.LibraryBooks, contentDescription = null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(20.dp))
+                        Spacer(Modifier.width(10.dp))
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text("حفظ معلومة دائمة في قاعدة المعرفة", style = MaterialTheme.typography.titleSmall)
+                            Text("ملاحظة، سؤال وجواب، أو رابط موقع", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        }
+                    }
+                }
+            }
         }
     }
 
@@ -443,110 +526,125 @@ fun ChatScreen(
                 .padding(horizontal = 12.dp)
                 .padding(top = 6.dp, bottom = 12.dp)
         ) {
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 8.dp, vertical = 6.dp),
-                verticalAlignment = Alignment.Bottom
-            ) {
-                IconButton(
-                    onClick = onOpenAddSheet,
-                    modifier = Modifier.size(40.dp)
-                ) {
-                    Icon(
-                        Icons.Rounded.Add,
-                        contentDescription = "إضافة معلومة أو ملف",
-                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.size(24.dp)
-                    )
+            Column(modifier = Modifier.fillMaxWidth()) {
+                if (pendingAttachments.isNotEmpty()) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .horizontalScroll(rememberScrollState())
+                            .padding(start = 12.dp, end = 12.dp, top = 10.dp, bottom = 2.dp),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        pendingAttachments.forEach { att ->
+                            AttachmentPreviewChip(att = att, onRemove = { onRemoveAttachment(att.id) })
+                        }
+                    }
                 }
-                Box(
+                Row(
                     modifier = Modifier
-                        .weight(1f)
-                        .padding(vertical = 9.dp, horizontal = 4.dp),
-                    contentAlignment = Alignment.CenterStart
+                        .fillMaxWidth()
+                        .padding(horizontal = 8.dp, vertical = 6.dp),
+                    verticalAlignment = Alignment.Bottom
                 ) {
-                    if (inputText.isEmpty()) {
-                        Text(
-                            text = "اسأل ${settings.assistantName}...",
-                            style = MaterialTheme.typography.bodyLarge,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                    IconButton(
+                        onClick = { showAttachSheet = true },
+                        modifier = Modifier.size(40.dp)
+                    ) {
+                        Icon(
+                            Icons.Rounded.Add,
+                            contentDescription = "إرفاق صورة أو ملف",
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.size(24.dp)
                         )
                     }
-                    BasicTextField(
-                        value = inputText,
-                        onValueChange = { inputText = it },
-                        maxLines = 6,
-                        textStyle = MaterialTheme.typography.bodyLarge.copy(color = MaterialTheme.colorScheme.onSurface),
-                        cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
-                        modifier = Modifier.fillMaxWidth()
-                    )
-                }
-                Spacer(Modifier.width(4.dp))
-                when {
-                    isSending -> {
-                        Box(
-                            modifier = Modifier
-                                .size(38.dp)
-                                .clip(CircleShape)
-                                .background(MaterialTheme.colorScheme.onBackground)
-                                .oneUiBounceClick(scaleDown = 0.88f, onClick = onStopGeneration),
-                            contentAlignment = Alignment.Center
-                        ) {
-                            Icon(
-                                Icons.Rounded.Stop,
-                                contentDescription = "إيقاف",
-                                tint = MaterialTheme.colorScheme.background,
-                                modifier = Modifier.size(18.dp)
+                    Box(
+                        modifier = Modifier
+                            .weight(1f)
+                            .padding(vertical = 9.dp, horizontal = 4.dp),
+                        contentAlignment = Alignment.CenterStart
+                    ) {
+                        if (inputText.isEmpty()) {
+                            Text(
+                                text = "اسأل ${settings.assistantName}...",
+                                style = MaterialTheme.typography.bodyLarge,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
                         }
+                        BasicTextField(
+                            value = inputText,
+                            onValueChange = { inputText = it },
+                            maxLines = 6,
+                            textStyle = MaterialTheme.typography.bodyLarge.copy(color = MaterialTheme.colorScheme.onSurface),
+                            cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
+                            modifier = Modifier.fillMaxWidth()
+                        )
                     }
-                    inputText.isBlank() -> {
-                        IconButton(
-                            onClick = {
-                                runCatching {
-                                    val intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
-                                        putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
-                                        putExtra(RecognizerIntent.EXTRA_LANGUAGE, "ar")
-                                        putExtra(RecognizerIntent.EXTRA_PROMPT, "تحدث بسؤالك...")
-                                    }
-                                    voiceLauncher.launch(intent)
-                                }.onFailure {
-                                    onVoiceError("خدمة الإملاء الصوتي غير متوفرة على الجهاز")
-                                }
-                            },
-                            modifier = Modifier.size(38.dp)
-                        ) {
-                            Icon(
-                                Icons.Rounded.Mic,
-                                contentDescription = "إملاء صوتي",
-                                tint = MaterialTheme.colorScheme.onSurface,
-                                modifier = Modifier.size(22.dp)
-                            )
+                    Spacer(Modifier.width(4.dp))
+                    when {
+                        isSending -> {
+                            Box(
+                                modifier = Modifier
+                                    .size(38.dp)
+                                    .clip(CircleShape)
+                                    .background(MaterialTheme.colorScheme.onBackground)
+                                    .oneUiBounceClick(scaleDown = 0.88f, onClick = onStopGeneration),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Icon(
+                                    Icons.Rounded.Stop,
+                                    contentDescription = "إيقاف",
+                                    tint = MaterialTheme.colorScheme.background,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                            }
                         }
-                    }
-                    else -> {
-                        Box(
-                            modifier = Modifier
-                                .size(38.dp)
-                                .clip(CircleShape)
-                                .background(MaterialTheme.colorScheme.onBackground)
-                                .oneUiBounceClick(scaleDown = 0.88f) {
-                                    val text = inputText.trim()
-                                    if (text.isNotEmpty()) {
-                                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                        inputText = ""
-                                        onSend(text)
+                        inputText.isBlank() && pendingAttachments.isEmpty() -> {
+                            IconButton(
+                                onClick = {
+                                    runCatching {
+                                        val intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
+                                            putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
+                                            putExtra(RecognizerIntent.EXTRA_LANGUAGE, "ar")
+                                            putExtra(RecognizerIntent.EXTRA_PROMPT, "تحدث بسؤالك...")
+                                        }
+                                        voiceLauncher.launch(intent)
+                                    }.onFailure {
+                                        onVoiceError("خدمة الإملاء الصوتي غير متوفرة على الجهاز")
                                     }
                                 },
-                            contentAlignment = Alignment.Center
-                        ) {
-                            Icon(
-                                Icons.Rounded.ArrowUpward,
-                                contentDescription = "إرسال",
-                                tint = MaterialTheme.colorScheme.background,
-                                modifier = Modifier.size(20.dp)
-                            )
+                                modifier = Modifier.size(38.dp)
+                            ) {
+                                Icon(
+                                    Icons.Rounded.Mic,
+                                    contentDescription = "إملاء صوتي",
+                                    tint = MaterialTheme.colorScheme.onSurface,
+                                    modifier = Modifier.size(22.dp)
+                                )
+                            }
+                        }
+                        else -> {
+                            Box(
+                                modifier = Modifier
+                                    .size(38.dp)
+                                    .clip(CircleShape)
+                                    .background(MaterialTheme.colorScheme.onBackground)
+                                    .oneUiBounceClick(scaleDown = 0.88f) {
+                                        val text = inputText.trim()
+                                        if (text.isNotEmpty() || pendingAttachments.isNotEmpty()) {
+                                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                            inputText = ""
+                                            onSend(text)
+                                        }
+                                    },
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Icon(
+                                    Icons.Rounded.ArrowUpward,
+                                    contentDescription = "إرسال",
+                                    tint = MaterialTheme.colorScheme.background,
+                                    modifier = Modifier.size(20.dp)
+                                )
+                            }
                         }
                     }
                 }
@@ -770,6 +868,73 @@ private fun ScopeRow(
                 color = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface
             )
             Text(subtitle, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
+    }
+}
+
+@Composable
+private fun AttachGridTile(
+    label: String,
+    icon: androidx.compose.ui.graphics.vector.ImageVector,
+    tint: Color,
+    bg: Color,
+    modifier: Modifier = Modifier,
+    onClick: () -> Unit
+) {
+    Column(
+        modifier = modifier
+            .clip(RoundedCornerShape(18.dp))
+            .clickable(onClick = onClick)
+            .padding(vertical = 8.dp),
+        horizontalAlignment = Alignment.CenterHorizontally
+    ) {
+        OneUiIconBadge(icon = icon, tint = tint, background = bg, size = 48.dp, iconSize = 23.dp, corner = 16.dp)
+        Spacer(Modifier.height(6.dp))
+        Text(label, style = MaterialTheme.typography.labelMedium, maxLines = 1)
+    }
+}
+
+@Composable
+private fun AttachmentPreviewChip(
+    att: InlineAttachmentPreview,
+    onRemove: () -> Unit
+) {
+    val thumb = if (att.kind == AttachmentKind.IMAGE) rememberVaultImage(att.localPath, maxSizePx = 140) else null
+    Surface(
+        shape = RoundedCornerShape(16.dp),
+        color = MaterialTheme.colorScheme.surfaceContainerHigh
+    ) {
+        Row(
+            modifier = Modifier.padding(start = 6.dp, end = 4.dp, top = 6.dp, bottom = 6.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            if (thumb != null) {
+                Image(
+                    bitmap = thumb,
+                    contentDescription = null,
+                    contentScale = ContentScale.Crop,
+                    modifier = Modifier.size(36.dp).clip(RoundedCornerShape(10.dp))
+                )
+            } else {
+                Icon(
+                    imageVector = when (att.kind) {
+                        AttachmentKind.AUDIO -> Icons.Rounded.AudioFile
+                        AttachmentKind.IMAGE -> Icons.Rounded.Image
+                        else -> Icons.Rounded.Description
+                    },
+                    contentDescription = null,
+                    tint = MaterialTheme.colorScheme.primary,
+                    modifier = Modifier.size(22.dp)
+                )
+            }
+            Spacer(Modifier.width(8.dp))
+            Column(modifier = Modifier.widthIn(max = 120.dp)) {
+                Text(att.displayName, style = MaterialTheme.typography.labelSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Text(FileCatalogSearcher.formatSize(att.sizeBytes), style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+            IconButton(onClick = onRemove, modifier = Modifier.size(26.dp)) {
+                Icon(Icons.Rounded.Close, contentDescription = "إزالة", modifier = Modifier.size(16.dp))
+            }
         }
     }
 }

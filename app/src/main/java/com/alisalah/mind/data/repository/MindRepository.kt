@@ -5,6 +5,8 @@ import android.net.Uri
 import com.alisalah.mind.data.ai.AiAnswerRequest
 import com.alisalah.mind.data.ai.AiOutcome
 import com.alisalah.mind.data.ai.AiProviderFactory
+import com.alisalah.mind.data.ai.AttachmentKind
+import com.alisalah.mind.data.ai.InlineAttachment
 import com.alisalah.mind.data.local.CitedSource
 import com.alisalah.mind.data.ingest.FileIngestHelper
 import com.alisalah.mind.data.ingest.WebArticleExtractor
@@ -33,6 +35,15 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.withContext
 import java.io.File
+
+data class InlineAttachmentPreview(
+    val id: String,
+    val localPath: String,
+    val displayName: String,
+    val mimeType: String,
+    val kind: AttachmentKind,
+    val sizeBytes: Long
+)
 
 class MindRepository(
     private val context: Context,
@@ -624,6 +635,29 @@ class MindRepository(
         }
     }
 
+    suspend fun prepareChatAttachment(uri: Uri): Result<InlineAttachmentPreview> =
+        withContext(Dispatchers.IO) {
+            runCatching {
+                val copied = FileIngestHelper.copyUriToVault(context, uri).getOrThrow()
+                val sourceType = FileIngestHelper.classifySourceType(copied.displayName, copied.mimeType)
+                val ext = copied.displayName.substringAfterLast('.', "").lowercase()
+                val kind = when {
+                    sourceType == SourceType.IMAGE -> AttachmentKind.IMAGE
+                    sourceType == SourceType.AUDIO -> AttachmentKind.AUDIO
+                    ext == "pdf" || copied.mimeType.contains("pdf", true) -> AttachmentKind.PDF
+                    else -> AttachmentKind.TEXT_DOC
+                }
+                InlineAttachmentPreview(
+                    id = java.util.UUID.randomUUID().toString(),
+                    localPath = copied.localFile.absolutePath,
+                    displayName = copied.displayName,
+                    mimeType = copied.mimeType,
+                    kind = kind,
+                    sizeBytes = copied.sizeBytes
+                )
+            }
+        }
+
     suspend fun sendMessageStreaming(
         sessionId: Long,
         question: String,
@@ -631,11 +665,63 @@ class MindRepository(
         strictMode: Boolean,
         settings: AppSettingsState,
         skipUserInsert: Boolean = false,
+        attachments: List<InlineAttachmentPreview> = emptyList(),
         onSourcesReady: (List<CitedSource>) -> Unit,
         onStreamText: (String) -> Unit
     ) = withContext(Dispatchers.IO) {
-        val cleanQuestion = question.trim()
-        if (cleanQuestion.isEmpty()) return@withContext
+        val rawQuestion = question.trim()
+        val effectiveQuestion = rawQuestion.ifBlank {
+            if (attachments.isNotEmpty()) {
+                when (attachments.first().kind) {
+                    AttachmentKind.IMAGE -> "اقرأ واشرح محتوى هذه الصورة بالتفصيل."
+                    AttachmentKind.PDF -> "اقرأ هذا الملف ولخّص أهم ما فيه."
+                    AttachmentKind.AUDIO -> "فرّغ هذا التسجيل الصوتي ولخّصه."
+                    AttachmentKind.TEXT_DOC -> "اقرأ محتوى هذا الملف ولخّص أهم ما فيه."
+                }
+            } else return@withContext
+        }
+        val cleanQuestion = effectiveQuestion
+
+        val displayUserText = buildString {
+            if (attachments.isNotEmpty()) {
+                attachments.forEach { a ->
+                    val icon = when (a.kind) {
+                        AttachmentKind.IMAGE -> "🖼️"
+                        AttachmentKind.PDF -> "📄"
+                        AttachmentKind.AUDIO -> "🎵"
+                        AttachmentKind.TEXT_DOC -> "📎"
+                    }
+                    append("$icon ${a.displayName}\n")
+                }
+                if (rawQuestion.isNotBlank()) append("\n")
+            }
+            if (rawQuestion.isNotBlank()) append(rawQuestion)
+            else if (attachments.isNotEmpty()) append(cleanQuestion)
+        }.trim()
+
+        val inlineAttachments = attachments.mapNotNull { att ->
+            val file = File(att.localPath)
+            if (!file.exists()) return@mapNotNull null
+            when (att.kind) {
+                AttachmentKind.IMAGE -> {
+                    val bytes = FileIngestHelper.compressImageForUpload(file) ?: return@mapNotNull null
+                    InlineAttachment(att.displayName, "image/jpeg", AttachmentKind.IMAGE, bytes = bytes)
+                }
+                AttachmentKind.PDF -> {
+                    if (file.length() > FileIngestHelper.MAX_INLINE_PDF_BYTES) null
+                    else InlineAttachment(att.displayName, "application/pdf", AttachmentKind.PDF, bytes = file.readBytes())
+                }
+                AttachmentKind.AUDIO -> {
+                    if (file.length() > FileIngestHelper.MAX_INLINE_AUDIO_BYTES) null
+                    else InlineAttachment(att.displayName, att.mimeType.ifBlank { "audio/mp4" }, AttachmentKind.AUDIO, bytes = file.readBytes())
+                }
+                AttachmentKind.TEXT_DOC -> {
+                    val txt = FileIngestHelper.extractLocalTextIfSupported(file, att.displayName, att.mimeType)
+                    if (txt.isNullOrBlank()) null
+                    else InlineAttachment(att.displayName, att.mimeType, AttachmentKind.TEXT_DOC, extractedText = txt)
+                }
+            }
+        }
 
         val historyBefore = dao.getMessages(sessionId)
         val now = System.currentTimeMillis()
@@ -644,7 +730,7 @@ class MindRepository(
                 ChatMessageEntity(
                     sessionId = sessionId,
                     role = MessageRole.USER,
-                    content = cleanQuestion,
+                    content = displayUserText,
                     createdAt = now
                 )
             )
@@ -718,8 +804,8 @@ class MindRepository(
 
         val nikoContext = listOf(nikoBase, catalogContext).filter { it.isNotBlank() }.joinToString("\n")
 
-        // 4) Strict mode zero-source guard (skip if Niko context itself carries relevant info)
-        if (strictMode && retrieved.isEmpty() && nikoContext.isBlank()) {
+        // 4) Strict mode zero-source guard (skip if Yazan context or user attachments exist)
+        if (strictMode && retrieved.isEmpty() && nikoContext.isBlank() && inlineAttachments.isEmpty()) {
             dao.insertMessage(
                 ChatMessageEntity(
                     sessionId = sessionId,
@@ -752,7 +838,7 @@ class MindRepository(
         )
 
         val accumulated = StringBuilder()
-        when (val res = provider.streamAnswer(AiAnswerRequest(systemInstruction, userPrompt)) { delta ->
+        when (val res = provider.streamAnswer(AiAnswerRequest(systemInstruction, userPrompt, inlineAttachments)) { delta ->
             accumulated.append(delta)
             onStreamText(accumulated.toString())
         }) {

@@ -172,11 +172,13 @@ private fun MindRootScaffold(vm: MindViewModel, isDark: Boolean) {
     val rootStatusText by vm.rootStatusText.collectAsState()
     val fileCatalogCount by vm.fileCatalogCount.collectAsState()
     val catalogSearchResults by vm.catalogSearchResults.collectAsState()
+    val pendingAttachments by vm.pendingAttachments.collectAsState()
 
     var showAddSheet by remember { mutableStateOf(false) }
     var showAudioDialog by remember { mutableStateOf(false) }
     var pendingCollectionId by remember { mutableLongStateOf(1L) }
     var pendingCameraUri by remember { mutableStateOf<Uri?>(null) }
+    var cameraForChat by remember { mutableStateOf(false) }
 
     LaunchedEffect(toastMessage) {
         val msg = toastMessage ?: return@LaunchedEffect
@@ -193,11 +195,23 @@ private fun MindRootScaffold(vm: MindViewModel, isDark: Boolean) {
     val audioPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { uris ->
         if (uris.isNotEmpty()) vm.ingestUris(uris, pendingCollectionId, forcedSourceType = SourceType.AUDIO)
     }
+    val chatImagePicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { uris ->
+        if (uris.isNotEmpty()) vm.attachChatUris(uris)
+    }
+    val chatFilePicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { uris ->
+        if (uris.isNotEmpty()) vm.attachChatUris(uris)
+    }
+    val chatAudioPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { uris ->
+        if (uris.isNotEmpty()) vm.attachChatUris(uris)
+    }
     val cameraLauncher = rememberLauncherForActivityResult(ActivityResultContracts.TakePicture()) { success ->
         val uri = pendingCameraUri
+        val forChat = cameraForChat
         pendingCameraUri = null
+        cameraForChat = false
         if (success && uri != null) {
-            vm.ingestUris(listOf(uri), pendingCollectionId, forcedSourceType = SourceType.IMAGE)
+            if (forChat) vm.attachChatUris(listOf(uri))
+            else vm.ingestUris(listOf(uri), pendingCollectionId, forcedSourceType = SourceType.IMAGE)
         }
     }
     val micPermissionLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
@@ -211,8 +225,9 @@ private fun MindRootScaffold(vm: MindViewModel, isDark: Boolean) {
         if (uri != null) vm.importBackup(uri)
     }
 
-    fun launchCamera(collectionId: Long) {
+    fun launchCamera(collectionId: Long, forChat: Boolean = false) {
         pendingCollectionId = collectionId
+        cameraForChat = forChat
         runCatching {
             val camDir = File(context.cacheDir, "camera").apply { mkdirs() }
             val file = File(camDir, "scan_${System.currentTimeMillis()}.jpg")
@@ -221,8 +236,12 @@ private fun MindRootScaffold(vm: MindViewModel, isDark: Boolean) {
             cameraLauncher.launch(uri)
         }.onFailure {
             pendingCameraUri = null
+            cameraForChat = false
             vm.showToast("لا يوجد تطبيق كاميرا يدعم الالتقاط المباشر — اختر صورة من المعرض بدلاً من ذلك.")
-            runCatching { imagePicker.launch(arrayOf("image/*")) }
+            runCatching {
+                if (forChat) chatImagePicker.launch(arrayOf("image/*"))
+                else imagePicker.launch(arrayOf("image/*"))
+            }
         }
     }
 
@@ -436,6 +455,7 @@ private fun MindRootScaffold(vm: MindViewModel, isDark: Boolean) {
                             isVoiceRunning = isVoiceRunning,
                             streamingText = streamingText,
                             streamingSources = streamingSources,
+                            pendingAttachments = pendingAttachments,
                             onOpenDrawer = ::openDrawer,
                             onSelectCollectionFilter = vm::setChatCollectionFilter,
                             onToggleStrictMode = vm::setChatStrictMode,
@@ -446,6 +466,20 @@ private fun MindRootScaffold(vm: MindViewModel, isDark: Boolean) {
                             onOpenSource = vm::openItemById,
                             onExecuteAction = vm::executeNikoAction,
                             onSaveMessageToVault = vm::saveMessageToKnowledge,
+                            onAttachCamera = { launchCamera(chatCollectionFilterId ?: 1L, forChat = true) },
+                            onAttachImage = {
+                                runCatching { chatImagePicker.launch(arrayOf("image/*")) }
+                                    .onFailure { vm.showToast("تعذر فتح معرض الصور") }
+                            },
+                            onAttachFile = {
+                                runCatching { chatFilePicker.launch(arrayOf("*/*")) }
+                                    .onFailure { vm.showToast("تعذر فتح مدير الملفات") }
+                            },
+                            onAttachAudio = {
+                                runCatching { chatAudioPicker.launch(arrayOf("audio/*")) }
+                                    .onFailure { vm.showToast("تعذر فتح منتقي الصوت") }
+                            },
+                            onRemoveAttachment = vm::removePendingAttachment,
                             onOpenAddSheet = { showAddSheet = true },
                             onOpenSettings = { vm.selectTab(MainTab.SETTINGS) },
                             onCopied = vm::showToast,
@@ -626,7 +660,7 @@ private fun MindRootScaffold(vm: MindViewModel, isDark: Boolean) {
                 runCatching { imagePicker.launch(arrayOf("image/*")) }
                     .onFailure { vm.showToast("تعذر فتح معرض الصور") }
             },
-            onTakePhoto = ::launchCamera,
+            onTakePhoto = { colId -> launchCamera(colId, forChat = false) },
             onPickAudio = { colId ->
                 pendingCollectionId = colId
                 runCatching { audioPicker.launch(arrayOf("audio/*")) }

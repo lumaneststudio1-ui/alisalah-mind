@@ -54,7 +54,7 @@ class GeminiProvider(
                 if (request.systemInstruction.isNotBlank()) {
                     put("system_instruction", request.systemInstruction)
                 }
-                put("input", request.userPrompt)
+                put("input", buildRequestInput(request))
             }
             when (val res = postInteraction(payload, readTimeoutMs = 60_000)) {
                 is AiOutcome.Error -> res
@@ -80,7 +80,7 @@ class GeminiProvider(
             if (request.systemInstruction.isNotBlank()) {
                 put("system_instruction", request.systemInstruction)
             }
-            put("input", request.userPrompt)
+            put("input", buildRequestInput(request))
         }
         var conn: HttpURLConnection? = null
         val full = StringBuilder()
@@ -275,6 +275,54 @@ class GeminiProvider(
                         fallbackTitle = fileName.substringBeforeLast('.')
                     )
                 )
+            }
+        }
+    }
+
+    private fun buildRequestInput(request: AiAnswerRequest): Any {
+        val binary = request.attachments.filter { it.kind != AttachmentKind.TEXT_DOC && it.bytes != null }
+        val textDocs = request.attachments.filter { it.kind == AttachmentKind.TEXT_DOC && !it.extractedText.isNullOrBlank() }
+
+        val combinedPrompt = buildString {
+            if (textDocs.isNotEmpty()) {
+                append("=== ملفات مرفقة في هذه الرسالة ===\n")
+                textDocs.forEach { doc ->
+                    append("الملف: ${doc.displayName}\n")
+                    append(doc.extractedText!!.take(25_000))
+                    append("\n---\n")
+                }
+                append("\n")
+            }
+            append(request.userPrompt)
+        }
+
+        if (binary.isEmpty()) return combinedPrompt
+
+        return JSONArray().apply {
+            put(JSONObject().put("type", "text").put("text", combinedPrompt))
+            binary.forEach { att ->
+                val b64 = Base64.encodeToString(att.bytes, Base64.NO_WRAP)
+                when (att.kind) {
+                    AttachmentKind.IMAGE -> put(
+                        JSONObject()
+                            .put("type", "image")
+                            .put("data", b64)
+                            .put("mime_type", att.mimeType.ifBlank { "image/jpeg" })
+                    )
+                    AttachmentKind.PDF -> put(
+                        JSONObject()
+                            .put("type", "document")
+                            .put("data", b64)
+                            .put("mime_type", "application/pdf")
+                    )
+                    AttachmentKind.AUDIO -> put(
+                        JSONObject()
+                            .put("type", "audio")
+                            .put("data", b64)
+                            .put("mime_type", normalizeAudioMime(att.mimeType, att.displayName))
+                    )
+                    AttachmentKind.TEXT_DOC -> Unit
+                }
             }
         }
     }
