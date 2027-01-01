@@ -13,8 +13,8 @@ import java.util.zip.ZipInputStream
 object OfficeDocExtractor {
 
     fun extractDocx(inputStream: InputStream): String {
-        val docXml = readZipEntries(inputStream) { name -> name == "word/document.xml" }
-            ["word/document.xml"] ?: return ""
+        val entries = readZipEntries(inputStream) { name -> name == "word/document.xml" }
+        val docXml = entries["word/document.xml"] ?: return ""
         return parseDocxXml(docXml)
     }
 
