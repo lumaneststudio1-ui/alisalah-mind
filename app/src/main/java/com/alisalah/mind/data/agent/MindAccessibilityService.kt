@@ -21,6 +21,7 @@ import android.view.accessibility.AccessibilityNodeInfo
 import androidx.core.content.ContextCompat
 import com.alisalah.mind.MainActivity
 import com.alisalah.mind.MindApp
+import com.alisalah.mind.data.niko.NikoVoiceService
 import com.alisalah.mind.data.niko.PrivacyGuard
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -113,6 +114,7 @@ class MindAccessibilityService : AccessibilityService() {
     private fun stopActiveTask(showToast: Boolean) {
         activeRecordStopFlag.set(true)
         activeCancelFlag.set(true)
+        OrbMicCaptureService.cancelActiveCapture()
         activeTaskJob?.cancel()
         activeTaskJob = null
         isListeningVoice = false
@@ -145,16 +147,31 @@ class MindAccessibilityService : AccessibilityService() {
         orbOverlay?.updateState(OrbVisualState.LISTENING, "أسمعك... (اضغط للإرسال)")
 
         activeTaskJob = serviceScope.launch {
+            var pausedNiko = false
             try {
-                val wavRes = AudioCaptureHelper.recordUtteranceWav(
-                    stopSignal = recStop,
-                    onAmplitude = { amp -> orbOverlay?.setMicAmplitude(amp) },
-                    onStatus = { msg -> orbOverlay?.updateState(OrbVisualState.LISTENING, msg) }
-                )
+                // Pause 24/7 SpeechRecognizer first so Android does not silence concurrent AudioRecord capture
+                pausedNiko = NikoVoiceService.pauseForExternalCapture()
+                if (cancelFlag.get()) return@launch
+
+                val hasActiveMicContext = NikoVoiceService.isRunning.value || MainActivity.isInForeground
+                val wavRes = if (hasActiveMicContext) {
+                    AudioCaptureHelper.recordUtteranceWav(
+                        stopSignal = recStop,
+                        onAmplitude = { amp -> orbOverlay?.setMicAmplitude(amp) },
+                        onStatus = { msg -> orbOverlay?.updateState(OrbVisualState.LISTENING, msg) }
+                    )
+                } else {
+                    OrbMicCaptureService.captureWithForegroundService(
+                        context = this@MindAccessibilityService,
+                        stopSignal = recStop,
+                        onAmplitude = { amp -> orbOverlay?.setMicAmplitude(amp) },
+                        onStatus = { msg -> orbOverlay?.updateState(OrbVisualState.LISTENING, msg) }
+                    )
+                }
                 isListeningVoice = false
                 if (cancelFlag.get()) return@launch
                 val wav = wavRes.getOrElse {
-                    orbOverlay?.updateState(OrbVisualState.ERROR, it.message ?: "لم أسمع صوتاً", autoHideMs = 3_200L)
+                    orbOverlay?.updateState(OrbVisualState.ERROR, it.message ?: "لم أسمع صوتاً", autoHideMs = 4_200L)
                     return@launch
                 }
                 YazanScreenAgent.runAutonomousTask(
@@ -170,6 +187,9 @@ class MindAccessibilityService : AccessibilityService() {
                 )
             } finally {
                 isListeningVoice = false
+                if (pausedNiko) {
+                    NikoVoiceService.resumeAfterExternalCapture()
+                }
             }
         }
     }

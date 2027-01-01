@@ -169,6 +169,21 @@
             android:exported="false"
             android:foregroundServiceType="microphone" />
 
+        <activity
+            android:name=".data.agent.OrbMicBridgeActivity"
+            android:exported="false"
+            android:excludeFromRecents="true"
+            android:noHistory="true"
+            android:launchMode="singleInstance"
+            android:taskAffinity=""
+            android:screenOrientation="portrait"
+            android:theme="@style/Theme.MindTranslucent" />
+
+        <service
+            android:name=".data.agent.OrbMicCaptureService"
+            android:exported="false"
+            android:foregroundServiceType="microphone" />
+
         <service
             android:name=".data.niko.NikoTileService"
             android:exported="true"

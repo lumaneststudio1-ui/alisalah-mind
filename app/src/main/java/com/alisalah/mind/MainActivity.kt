@@ -155,6 +155,16 @@ class MainActivity : ComponentActivity() {
         }
     }
 
+    override fun onResume() {
+        super.onResume()
+        isInForeground = true
+    }
+
+    override fun onPause() {
+        isInForeground = false
+        super.onPause()
+    }
+
     override fun onNewIntent(intent: android.content.Intent) {
         super.onNewIntent(intent)
         setIntent(intent)
@@ -178,6 +188,9 @@ class MainActivity : ComponentActivity() {
 
     companion object {
         const val EXTRA_ASK_TEXT = "com.alisalah.mind.extra.ASK_TEXT"
+
+        @Volatile
+        var isInForeground: Boolean = false
     }
 }
 

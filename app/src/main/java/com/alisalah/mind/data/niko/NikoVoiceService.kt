@@ -36,12 +36,16 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.suspendCancellableCoroutine
+import java.lang.ref.WeakReference
 import java.util.Locale
 import java.util.concurrent.atomic.AtomicBoolean
+import kotlin.coroutines.resume
 
 class NikoVoiceService : Service() {
 
@@ -65,11 +69,14 @@ class NikoVoiceService : Service() {
     private var consecutiveErrors = 0
     private var wakeAudioJob: Job? = null
     private var wakeAudioStop = AtomicBoolean(false)
+    @Volatile
+    private var externalCapturePaused = false
 
     override fun onBind(intent: Intent?): IBinder? = null
 
     override fun onCreate() {
         super.onCreate()
+        instanceRef = WeakReference(this)
         createChannels()
         startForegroundSafe(statusText = "يزن يستمع الآن — قل «يا يزن»")
         acquireWakeLock()
@@ -133,7 +140,7 @@ class NikoVoiceService : Service() {
     private fun onSpeechFinished(utteranceId: String?) {
         mainHandler.post {
             isSpeaking = false
-            if (destroyed || isPaused || isThinking) return@post
+            if (destroyed || isPaused || isThinking || externalCapturePaused) return@post
             if (utteranceId == "wake_ack") {
                 // Hand off immediately to direct AudioRecord + Gemini Audio (bypasses flaky GoogleTTSRecognitionService!)
                 captureFollowUpViaAudioRecord()
@@ -157,13 +164,14 @@ class NikoVoiceService : Service() {
             return
         }
         isThinking = true
-        stopRecognizer()
         val stopFlag = AtomicBoolean(false)
         wakeAudioStop = stopFlag
         _statusText.value = "أسمع سؤالك الآن..."
         updateNotification("يزن يستمع لطلبك...")
 
         wakeAudioJob = serviceScope.launch {
+            // Wait for SpeechRecognizer to finish releasing Google's mic session before opening AudioRecord
+            stopRecognizerAndWait()
             val wavRes = AudioCaptureHelper.recordUtteranceWav(
                 stopSignal = stopFlag,
                 onStatus = { msg -> _statusText.value = msg }
@@ -255,10 +263,10 @@ class NikoVoiceService : Service() {
     }
 
     private fun startListeningCycle() {
-        if (destroyed || isPaused || isSpeaking || isThinking) return
+        if (destroyed || isPaused || isSpeaking || isThinking || externalCapturePaused) return
         mainHandler.post {
-            if (destroyed || isPaused || isSpeaking || isThinking) return@post
-            stopRecognizer()
+            if (destroyed || isPaused || isSpeaking || isThinking || externalCapturePaused) return@post
+            stopRecognizerImmediate()
             runCatching {
                 val sr = if (SpeechRecognizer.isRecognitionAvailable(this)) {
                     SpeechRecognizer.createSpeechRecognizer(this)
@@ -292,17 +300,39 @@ class NikoVoiceService : Service() {
         }
     }
 
+    private fun stopRecognizerImmediate() {
+        mainHandler.removeCallbacks(restartRunnable)
+        runCatching { recognizer?.cancel() }
+        runCatching { recognizer?.destroy() }
+        recognizer = null
+    }
+
     private fun stopRecognizer() {
-        mainHandler.post {
-            runCatching { recognizer?.cancel() }
-            runCatching { recognizer?.destroy() }
-            recognizer = null
+        if (Looper.myLooper() == Looper.getMainLooper()) {
+            stopRecognizerImmediate()
+        } else {
+            mainHandler.post { stopRecognizerImmediate() }
         }
+    }
+
+    private suspend fun stopRecognizerAndWait(settleMs: Long = 220L) {
+        suspendCancellableCoroutine<Unit> { cont ->
+            if (Looper.myLooper() == Looper.getMainLooper()) {
+                stopRecognizerImmediate()
+                if (cont.isActive) cont.resume(Unit)
+            } else {
+                mainHandler.post {
+                    stopRecognizerImmediate()
+                    if (cont.isActive) cont.resume(Unit)
+                }
+            }
+        }
+        if (settleMs > 0L) delay(settleMs)
     }
 
     private fun scheduleRestart(delayMs: Long) {
         mainHandler.removeCallbacks(restartRunnable)
-        if (!destroyed && !isPaused && !isSpeaking && !isThinking) {
+        if (!destroyed && !isPaused && !isSpeaking && !isThinking && !externalCapturePaused) {
             mainHandler.postDelayed(restartRunnable, delayMs)
         }
     }
@@ -319,6 +349,7 @@ class NikoVoiceService : Service() {
         override fun onEvent(eventType: Int, params: Bundle?) = Unit
 
         override fun onError(error: Int) {
+            if (destroyed || externalCapturePaused) return
             consecutiveErrors++
             Log.w("NikoVoice", "SpeechRecognizer onError code=$error count=$consecutiveErrors")
             if (error == SpeechRecognizer.ERROR_LANGUAGE_NOT_SUPPORTED ||
@@ -361,6 +392,7 @@ class NikoVoiceService : Service() {
         }
 
         override fun onResults(results: Bundle?) {
+            if (destroyed || externalCapturePaused) return
             consecutiveErrors = 0
             val heardList = results?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION).orEmpty()
             val best = heardList.firstOrNull().orEmpty().trim()
@@ -583,12 +615,16 @@ class NikoVoiceService : Service() {
         runCatching { tts?.shutdown() }
         runCatching { if (wakeLock?.isHeld == true) wakeLock?.release() }
         serviceScope.cancel()
+        if (instanceRef?.get() === this) instanceRef = null
         _isRunning.value = false
         _statusText.value = "متوقف"
         super.onDestroy()
     }
 
     companion object {
+        @Volatile
+        private var instanceRef: WeakReference<NikoVoiceService>? = null
+
         private const val CHANNEL_SERVICE = "niko_voice_service_channel"
         private const val CHANNEL_ALERTS = "niko_voice_alerts_channel"
         private const val NOTIF_ID_SERVICE = 4001
@@ -613,6 +649,27 @@ class NikoVoiceService : Service() {
 
         fun stop(context: Context) {
             context.stopService(Intent(context, NikoVoiceService::class.java))
+        }
+
+        /**
+         * Temporarily releases the SpeechRecognizer microphone session so the floating orb's
+         * direct AudioRecord capture does not collide with Google's RecognitionService.
+         */
+        suspend fun pauseForExternalCapture(): Boolean {
+            val svc = instanceRef?.get() ?: return false
+            if (svc.destroyed) return false
+            svc.externalCapturePaused = true
+            svc.wakeAudioStop.set(true)
+            svc.wakeAudioJob?.cancel()
+            svc.stopRecognizerAndWait(settleMs = 220L)
+            return true
+        }
+
+        fun resumeAfterExternalCapture() {
+            val svc = instanceRef?.get() ?: return
+            if (svc.destroyed) return
+            svc.externalCapturePaused = false
+            svc.scheduleRestart(450L)
         }
     }
 }
