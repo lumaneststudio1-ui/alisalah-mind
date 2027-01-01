@@ -2,6 +2,7 @@ package com.alisalah.mind.ui.theme
 
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Shapes
 import androidx.compose.material3.Typography
@@ -219,9 +220,13 @@ fun AliSalahMindTheme(
     content: @Composable () -> Unit
 ) {
     val darkTheme = isOneUiDark(themeMode, isSystemInDarkTheme())
-    CompositionLocalProvider(LocalOneUiDark provides darkTheme) {
+    val scheme = if (darkTheme) OneUiDarkColors else OneUiLightColors
+    CompositionLocalProvider(
+        LocalOneUiDark provides darkTheme,
+        LocalContentColor provides scheme.onBackground
+    ) {
         MaterialTheme(
-            colorScheme = if (darkTheme) OneUiDarkColors else OneUiLightColors,
+            colorScheme = scheme,
             typography = OneUiTypography,
             shapes = OneUiShapes,
             content = content

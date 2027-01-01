@@ -201,12 +201,15 @@ private fun MindRootScaffold(vm: MindViewModel) {
         else micPermissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
     }
 
-    Box(
-        modifier = Modifier
-            .fillMaxSize()
-            .background(MaterialTheme.colorScheme.background)
-            .windowInsetsPadding(WindowInsets.safeDrawing)
+    Surface(
+        modifier = Modifier.fillMaxSize(),
+        color = MaterialTheme.colorScheme.background
     ) {
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .windowInsetsPadding(WindowInsets.safeDrawing)
+        ) {
         AnimatedContent(
             targetState = selectedTab,
             transitionSpec = {
@@ -333,6 +336,7 @@ private fun MindRootScaffold(vm: MindViewModel) {
                     }
                 }
             }
+        }
         }
     }
 

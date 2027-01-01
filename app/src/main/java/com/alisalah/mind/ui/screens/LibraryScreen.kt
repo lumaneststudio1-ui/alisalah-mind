@@ -264,7 +264,7 @@ fun LibraryScreen(
                 icon = Icons.Rounded.Add,
                 contentDescription = "إضافة",
                 tint = Color.White,
-                background = MaterialTheme.colorScheme.primary,
+                background = com.alisalah.mind.ui.theme.OneUiBlue,
                 onClick = onAddClick
             )
         }

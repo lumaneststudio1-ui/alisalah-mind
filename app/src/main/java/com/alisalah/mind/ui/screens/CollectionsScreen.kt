@@ -235,7 +235,11 @@ fun CollectionsScreen(
                             )
                         }
                         IconButton(onClick = { editing = col }) {
-                            Icon(Icons.Rounded.Edit, contentDescription = "تعديل")
+                            Icon(
+                                Icons.Rounded.Edit,
+                                contentDescription = "تعديل",
+                                tint = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
                         }
                         if (!col.isDefault && col.id != 1L) {
                             IconButton(onClick = { deleting = col }) {

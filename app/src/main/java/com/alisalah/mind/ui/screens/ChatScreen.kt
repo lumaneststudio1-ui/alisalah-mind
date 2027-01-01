@@ -670,7 +670,7 @@ private fun ChatBubbleItem(
                 bottomStart = if (isUser) 24.dp else 8.dp,
                 bottomEnd = if (isUser) 8.dp else 24.dp
             ),
-            color = if (isUser) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.surface,
+            color = if (isUser) com.alisalah.mind.ui.theme.OneUiBlue else MaterialTheme.colorScheme.surface,
             modifier = Modifier.widthIn(max = 340.dp)
         ) {
             Column(modifier = Modifier.padding(horizontal = 15.dp, vertical = 12.dp)) {

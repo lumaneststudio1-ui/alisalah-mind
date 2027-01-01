@@ -35,8 +35,10 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material3.Icon
+import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
+import androidx.compose.material3.contentColorFor
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
@@ -48,6 +50,7 @@ import androidx.compose.ui.draw.scale
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.takeOrElse
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.text.font.FontWeight
@@ -139,7 +142,7 @@ fun OneUiChip(
     enabled: Boolean = true
 ) {
     val background by animateColorAsState(
-        targetValue = if (selected) MaterialTheme.colorScheme.primary
+        targetValue = if (selected) OneUiBlue
         else MaterialTheme.colorScheme.surfaceContainerHigh,
         animationSpec = tween(160),
         label = "chipBg"
@@ -233,6 +236,8 @@ fun OneUiCard(
     content: @Composable ColumnScope.() -> Unit
 ) {
     val shape = RoundedCornerShape(corner)
+    val contentColor = MaterialTheme.colorScheme.contentColorFor(color)
+        .takeOrElse { MaterialTheme.colorScheme.onSurface }
     val clickMod = when {
         onClick != null && onLongClick != null -> Modifier.combinedClickable(
             onClick = onClick,
@@ -241,14 +246,16 @@ fun OneUiCard(
         onClick != null -> Modifier.clickable(onClick = onClick)
         else -> Modifier
     }
-    Column(
-        modifier = modifier
-            .clip(shape)
-            .background(color)
-            .then(clickMod)
-            .padding(contentPadding),
-        content = content
-    )
+    CompositionLocalProvider(LocalContentColor provides contentColor) {
+        Column(
+            modifier = modifier
+                .clip(shape)
+                .background(color)
+                .then(clickMod)
+                .padding(contentPadding),
+            content = content
+        )
+    }
 }
 
 @Composable
@@ -282,7 +289,7 @@ fun OneUiPillButton(
     enabled: Boolean = true,
     filled: Boolean = true,
     leadingIcon: ImageVector? = null,
-    accentColor: Color = MaterialTheme.colorScheme.primary
+    accentColor: Color = OneUiBlue
 ) {
     val bg = if (filled) accentColor else MaterialTheme.colorScheme.surfaceContainerHigh
     val fg = if (filled) Color.White else MaterialTheme.colorScheme.onSurface
