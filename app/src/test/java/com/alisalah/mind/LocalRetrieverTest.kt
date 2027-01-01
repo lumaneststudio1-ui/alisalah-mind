@@ -43,4 +43,20 @@ class LocalRetrieverTest {
         val results = LocalRetriever.retrieve("مدة الضمان", chunks)
         assertEquals(2L, results.first().chunk.id)
     }
+
+    @Test
+    fun retrievesCompletePersonalChunksOnColloquialIdentityQuery() {
+        val personalHome = makeChunk(1, "السكن الشخصي", "أسكن في حي الجامعة الجديد").copy(collectionId = 2L)
+        val familyHome = makeChunk(2, "العائلة", "الأب يسكن في خط المطار الجديد").copy(collectionId = 2L)
+        val unrelated = makeChunk(3, "كود", "إعدادات Gradle في المشروع").copy(collectionId = 1L)
+        val results = LocalRetriever.retrieve(
+            query = "وانا مين",
+            chunks = listOf(unrelated, familyHome, personalHome),
+            topK = 6,
+            personalCollectionId = 2L
+        )
+        val ids = results.map { it.chunk.id }.toSet()
+        assertTrue(ids.contains(1L))
+        assertTrue(ids.contains(2L))
+    }
 }

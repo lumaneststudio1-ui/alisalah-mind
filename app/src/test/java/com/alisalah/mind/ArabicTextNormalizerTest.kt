@@ -29,4 +29,16 @@ class ArabicTextNormalizerTest {
         assertTrue(tokens.contains("العمل"))
         assertTrue(tokens.contains("الشركه"))
     }
+
+    @Test
+    fun detectsColloquialIdentityQueriesAndKeepsFatherWord() {
+        assertTrue(ArabicTextNormalizer.isIdentityQuery("وانا مين"))
+        assertTrue(ArabicTextNormalizer.isIdentityQuery("من أنا؟"))
+        assertTrue(ArabicTextNormalizer.isIdentityQuery("وين اسكن"))
+        assertTrue(ArabicTextNormalizer.isIdentityQuery("وش تعرف عني"))
+        assertTrue(!ArabicTextNormalizer.isIdentityQuery("كم سعر البطارية"))
+        val tokens = ArabicTextNormalizer.tokenize("وين يسكن ابي وانا")
+        assertTrue(tokens.contains("ابي"))
+        assertTrue(!tokens.contains("وانا"))
+    }
 }

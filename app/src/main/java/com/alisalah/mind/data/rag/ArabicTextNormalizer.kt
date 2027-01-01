@@ -13,9 +13,11 @@ object ArabicTextNormalizer {
         "لا", "لم", "لن", "قد", "كان", "كانت", "يكون", "تكون", "ان", "انا",
         "انت", "انتي", "هو", "هي", "هم", "هن", "نحن", "فيها", "فيه", "منها",
         "منه", "اليها", "اليه", "عليها", "عليه", "عندي", "عندك", "وش", "ايش",
-        "شو", "ليش", "كيف", "وين", "ابي", "اشتي", "اريد", "اعطني", "اخبرني",
+        "شو", "ليش", "كيف", "وين", "اشتي", "اريد", "اعطني", "اخبرني",
         "قول", "قل", "لي", "لك", "له", "لها", "لنا", "كل", "بعض", "غير",
         "بين", "تحت", "فوق", "قبل", "بعد", "خلال", "حول", "مثل", "فقط",
+        "مين", "منو", "شنهو", "وانا", "ومين", "ووين", "وانت", "وانتي", "وهو", "وهي",
+        "وكيف", "وليش", "وايش", "وشو", "اللي", "الي", "هنا",
         "the", "is", "are", "was", "were", "a", "an", "of", "to", "in",
         "for", "on", "with", "at", "by", "from", "as", "it", "this", "that",
         "what", "where", "when", "how", "why", "who", "which", "and", "or",
@@ -80,6 +82,25 @@ object ArabicTextNormalizer {
             return token.substring(1)
         }
         return token
+    }
+
+    private val IDENTITY_PHRASES = listOf(
+        "من انا", "انا مين", "وانا مين", "مين انا", "منو انا", "وانا منو", "من اكون",
+        "عرفني بنفسي", "كلمني عني", "اخبرني عني", "حدثني عني",
+        "وش تعرف عني", "ايش تعرف عني", "شو بتعرف عني", "ماذا تعرف عني",
+        "معلوماتي", "بياناتي", "ملفي الشخصي", "سيرتي", "شخصيتي",
+        "وين اسكن", "اين اسكن", "عنواني", "سكني", "بيتي",
+        "who am i", "about me", "my profile"
+    )
+
+    /**
+     * Detects colloquial or formal questions asking about the user's own identity/profile
+     * so RAG pulls complete pinned & personal chunks instead of relying solely on keyword overlap.
+     */
+    fun isIdentityQuery(query: String): Boolean {
+        val norm = normalize(query)
+        if (norm.isEmpty()) return false
+        return IDENTITY_PHRASES.any { norm.contains(it) }
     }
 
     /**

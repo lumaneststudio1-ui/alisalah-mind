@@ -16,15 +16,41 @@ object LocalRetriever {
         query: String,
         chunks: List<KnowledgeChunkEntity>,
         topK: Int = 6,
-        minScore: Double = 0.25
+        minScore: Double = 0.25,
+        pinnedItemIds: Set<Long> = emptySet(),
+        personalCollectionId: Long? = null
     ): List<RetrievedChunk> {
         if (chunks.isEmpty()) return emptyList()
         val normQuery = ArabicTextNormalizer.normalize(query)
         if (normQuery.isEmpty()) return emptyList()
 
+        val identityMode = ArabicTextNormalizer.isIdentityQuery(query)
+        val effectiveTopK = if (identityMode) maxOf(topK, 10) else topK
+
+        val pinnedAndPersonal = if (identityMode && (pinnedItemIds.isNotEmpty() || personalCollectionId != null)) {
+            chunks
+                .filter { c ->
+                    c.itemId in pinnedItemIds ||
+                        (personalCollectionId != null && c.collectionId == personalCollectionId)
+                }
+                .sortedWith(
+                    compareByDescending<KnowledgeChunkEntity> { it.itemId in pinnedItemIds }
+                        .thenBy { it.itemId }
+                        .thenBy { it.chunkIndex }
+                )
+                .take(effectiveTopK)
+                .map { c ->
+                    RetrievedChunk(
+                        chunk = c,
+                        score = if (c.itemId in pinnedItemIds) 10.0 else 8.0,
+                        matchedTerms = 1
+                    )
+                }
+        } else emptyList()
+
         val queryTokens = ArabicTextNormalizer.tokenize(query, removeStopWords = true)
             .ifEmpty { ArabicTextNormalizer.tokenize(query, removeStopWords = false) }
-        if (queryTokens.isEmpty()) return emptyList()
+        if (queryTokens.isEmpty()) return pinnedAndPersonal.take(effectiveTopK)
 
         val termStems = queryTokens.map { it to ArabicTextNormalizer.stemVariant(it) }
         val totalDocs = chunks.size.toDouble()
@@ -126,10 +152,23 @@ object LocalRetriever {
             }
         }
 
-        // Prefer diversity across distinct items while keeping top chunks
-        return scored
+        val bm25Ranked = scored
             .sortedWith(compareByDescending<RetrievedChunk> { it.score }.thenByDescending { it.matchedTerms })
-            .take(topK)
+
+        if (pinnedAndPersonal.isEmpty()) {
+            return bm25Ranked.take(effectiveTopK)
+        }
+
+        val seenIds = HashSet<Long>()
+        val merged = mutableListOf<RetrievedChunk>()
+        for (r in pinnedAndPersonal) {
+            if (seenIds.add(r.chunk.id)) merged.add(r)
+        }
+        for (r in bm25Ranked) {
+            if (merged.size >= effectiveTopK) break
+            if (seenIds.add(r.chunk.id)) merged.add(r)
+        }
+        return merged.take(effectiveTopK)
     }
 
     private data class IndexedDoc(

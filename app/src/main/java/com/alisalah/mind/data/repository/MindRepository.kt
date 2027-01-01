@@ -749,13 +749,26 @@ class MindRepository(
             )
         }
 
-        // 1) Local hybrid Arabic retrieval
+        // 1) Local hybrid Arabic retrieval (with complete personal/pinned context on identity queries)
         val candidateChunks = if (collectionFilterId != null) {
             dao.getChunksByCollection(collectionFilterId)
         } else {
             dao.getAllChunks()
         }
-        val retrieved = LocalRetriever.retrieve(cleanQuestion, candidateChunks, topK = 6)
+        val isIdentity = ArabicTextNormalizer.isIdentityQuery(cleanQuestion)
+        val pinnedIds = if (isIdentity) {
+            dao.getAllItems().asSequence().filter { it.isPinned }.map { it.id }.toSet()
+        } else emptySet()
+        val personalColId = if (isIdentity && collectionFilterId == null) {
+            dao.getAllCollections().firstOrNull { it.name.contains("شخصي") }?.id ?: 2L
+        } else null
+        val retrieved = LocalRetriever.retrieve(
+            query = cleanQuestion,
+            chunks = candidateChunks,
+            topK = if (isIdentity) 10 else 6,
+            pinnedItemIds = pinnedIds,
+            personalCollectionId = personalColId
+        )
         val citedSources = RagPromptBuilder.toCitedSources(retrieved)
         val sourcesJson = RagPromptBuilder.serializeSources(citedSources)
         onSourcesReady(citedSources)
