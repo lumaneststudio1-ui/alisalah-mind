@@ -173,3 +173,35 @@ data class VaultStats(
     val totalSessions: Int = 0,
     val totalChars: Long = 0
 )
+
+@Entity(
+    tableName = "person_profiles",
+    indices = [Index("name"), Index("phone"), Index("lastContactedAt")]
+)
+data class PersonProfileEntity(
+    @PrimaryKey(autoGenerate = true) val id: Long = 0,
+    val name: String,
+    val phone: String = "",
+    val relationship: String = "",
+    val preferredTone: String = "",
+    val notes: String = "",
+    val styleSamples: String = "",
+    val channel: String = "",
+    val interactionCount: Int = 0,
+    val lastMessagePreview: String = "",
+    val lastContactedAt: Long = 0L,
+    val autoCreated: Boolean = false
+)
+
+@Entity(
+    tableName = "captured_events",
+    indices = [Index("packageName"), Index("senderName"), Index("timestamp")]
+)
+data class CapturedEventEntity(
+    @PrimaryKey(autoGenerate = true) val id: Long = 0,
+    val packageName: String,
+    val appLabel: String,
+    val senderName: String,
+    val messageText: String,
+    val timestamp: Long = System.currentTimeMillis()
+)

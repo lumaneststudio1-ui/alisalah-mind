@@ -83,6 +83,9 @@ import com.alisalah.mind.data.local.ChatSessionEntity
 import com.alisalah.mind.data.local.CitedSource
 import com.alisalah.mind.data.local.CollectionEntity
 import com.alisalah.mind.data.local.MessageRole
+import com.alisalah.mind.data.niko.NikoAction
+import com.alisalah.mind.data.niko.NikoActionParser
+import com.alisalah.mind.data.niko.NikoActionType
 import com.alisalah.mind.data.rag.RagPromptBuilder
 import com.alisalah.mind.ui.components.MarkdownRichText
 import com.alisalah.mind.ui.components.MindTtsManager
@@ -120,6 +123,7 @@ fun ChatScreen(
     onSelectSession: (ChatSessionEntity) -> Unit,
     onDeleteSession: (ChatSessionEntity) -> Unit,
     onOpenSource: (Long) -> Unit,
+    onExecuteAction: (NikoAction) -> Unit,
     onSaveMessageToVault: (String, Boolean) -> Unit,
     onOpenAddSheet: () -> Unit,
     onOpenSettings: () -> Unit,
@@ -434,8 +438,10 @@ fun ChatScreen(
                         message = msg,
                         isSpeaking = speakingMsgId == msg.id,
                         onOpenSource = onOpenSource,
+                        onExecuteAction = onExecuteAction,
                         onCopy = {
-                            clipboard.setText(AnnotatedString(msg.content))
+                            val clean = if (msg.role == MessageRole.USER) msg.content else NikoActionParser.parse(msg.content).visibleText
+                            clipboard.setText(AnnotatedString(clean))
                             onCopied("تم النسخ")
                         },
                         onCodeCopied = { onCopied("تم نسخ الكود ✓") },
@@ -624,8 +630,12 @@ private fun StreamingBubble(
                         )
                     }
                 } else {
+                    val liveVisible = remember(text) {
+                        val idx = text.indexOf("<<<ACTION")
+                        if (idx >= 0) text.substring(0, idx).trim() else text
+                    }
                     MarkdownRichText(
-                        markdown = text,
+                        markdown = liveVisible,
                         textColor = MaterialTheme.colorScheme.onSurface,
                         linkColor = MaterialTheme.colorScheme.primary,
                         showCursor = true,
@@ -648,6 +658,7 @@ private fun ChatBubbleItem(
     message: ChatMessageEntity,
     isSpeaking: Boolean,
     onOpenSource: (Long) -> Unit,
+    onExecuteAction: (NikoAction) -> Unit,
     onCopy: () -> Unit,
     onCodeCopied: () -> Unit,
     onSaveToVault: () -> Unit,
@@ -655,6 +666,11 @@ private fun ChatBubbleItem(
     onRegenerate: () -> Unit
 ) {
     val isUser = message.role == MessageRole.USER
+    val parsedReply = remember(message.content, isUser) {
+        if (isUser) null else NikoActionParser.parse(message.content)
+    }
+    val displayText = parsedReply?.visibleText ?: message.content
+    val pendingActions = parsedReply?.actions.orEmpty()
     val sources: List<CitedSource> = remember(message.sourcesJson) {
         if (isUser) emptyList() else RagPromptBuilder.deserializeSources(message.sourcesJson)
     }
@@ -682,7 +698,7 @@ private fun ChatBubbleItem(
                     )
                 } else {
                     MarkdownRichText(
-                        markdown = message.content,
+                        markdown = displayText,
                         textColor = MaterialTheme.colorScheme.onSurface,
                         linkColor = MaterialTheme.colorScheme.primary,
                         onCitationClick = { num ->
@@ -729,6 +745,50 @@ private fun ChatBubbleItem(
                             modifier = Modifier.size(16.dp).clickable(onClick = onRegenerate)
                         )
                     }
+                }
+            }
+        }
+
+        if (pendingActions.isNotEmpty()) {
+            Spacer(Modifier.height(6.dp))
+            pendingActions.forEach { action ->
+                OneUiCard(
+                    color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.85f),
+                    corner = 20.dp,
+                    contentPadding = PaddingValues(13.dp),
+                    modifier = Modifier.widthIn(max = 320.dp)
+                ) {
+                    Text(
+                        text = action.type.labelAr + if (action.recipient.isNotBlank()) " — ${action.recipient}" else "",
+                        style = MaterialTheme.typography.titleSmall,
+                        color = MaterialTheme.colorScheme.onPrimaryContainer
+                    )
+                    if (action.title.isNotBlank()) {
+                        Text(
+                            action.title,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onPrimaryContainer
+                        )
+                    }
+                    if (action.text.isNotBlank()) {
+                        Spacer(Modifier.height(4.dp))
+                        Text(
+                            action.text,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.9f),
+                            maxLines = 4,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                    Spacer(Modifier.height(8.dp))
+                    OneUiPillButton(
+                        text = when (action.type) {
+                            NikoActionType.SAVE_MEMORY -> "حفظ في الذاكرة"
+                            else -> "تأكيد وتنفيذ"
+                        },
+                        onClick = { onExecuteAction(action) },
+                        modifier = Modifier.fillMaxWidth()
+                    )
                 }
             }
         }

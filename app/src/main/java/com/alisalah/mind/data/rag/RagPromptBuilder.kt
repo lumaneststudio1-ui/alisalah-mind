@@ -12,26 +12,35 @@ object RagPromptBuilder {
     fun buildSystemInstruction(
         assistantName: String,
         strictMode: Boolean,
-        customInstructions: String
+        customInstructions: String,
+        nikoEnabled: Boolean = false
     ): String {
-        val name = assistantName.ifBlank { "عقلي" }
+        val name = assistantName.ifBlank { "نيكو" }
         return buildString {
             append("أنت مساعد ذكاء اصطناعي شخصي اسمك «$name». ")
-            append("تتحدث بالعربية الواضحة والمباشرة (وتلتزم بلغة السؤال إن كان بلغة أخرى). ")
+            if (nikoEnabled) {
+                append("تتحدث بدفء وطبيعية كصديق رقمي ذكي وقريب (بأسلوب نيكو)، وتفهم شخصية المستخدم وأسلوب تواصله وعلاقاته. ")
+            } else {
+                append("تتحدث بالعربية الواضحة والمباشرة (وتلتزم بلغة السؤال إن كان بلغة أخرى). ")
+            }
             if (strictMode) {
                 append("\n\nقواعد صارمة جداً (وضع معلوماتي فقط):\n")
-                append("1. أجب **حصرياً** من المصادر المرفقة أدناه.\n")
+                append("1. أجب **حصرياً** من المصادر وملف الشخصية والإشعارات المرفقة أدناه.\n")
                 append("2. لا تخترع أو تخمّن أو تضف معلومات من خارج المصادر.\n")
-                append("3. اذكر رقم المصدر عند كل معلومة بصيغة [مصدر 1] أو [مصدر 2].\n")
+                append("3. اذكر رقم المصدر عند كل معلومة من قاعدة المعرفة بصيغة [مصدر 1] أو [مصدر 2].\n")
                 append("4. إذا لم تجد الإجابة في المصادر المرفقة، قل بوضوح: «غير موجود في معلوماتك المحفوظة حالياً.» ولا تؤلف إجابة.\n")
             } else {
                 append("\n\nقواعد الوضع الهجين الذكي:\n")
-                append("1. اعتمد أولاً على المصادر المرفقة من قاعدة معرفة المستخدم واستشهد بها بصيغة [مصدر 1].\n")
+                append("1. اعتمد أولاً على المصادر المرفقة وملف المستخدم وأشخاصه وإشعاراته واستشهد بالمصادر بصيغة [مصدر 1].\n")
                 append("2. إن لم تكفِ المصادر، أكمل الإجابة من معرفتك العامة، ووضّح للمستخدم ما هو من بياناته وما هو من المعرفة العامة.\n")
             }
             if (customInstructions.isNotBlank()) {
                 append("\nتعليمات إضافية من المستخدم:\n")
                 append(customInstructions.trim())
+            }
+            if (nikoEnabled) {
+                append("\n\n")
+                append(com.alisalah.mind.data.niko.NikoContextBuilder.buildNikoActionInstruction())
             }
         }
     }
@@ -40,9 +49,13 @@ object RagPromptBuilder {
         question: String,
         retrieved: List<RetrievedChunk>,
         recentHistory: List<ChatMessageEntity>,
-        strictMode: Boolean
+        strictMode: Boolean,
+        nikoContext: String = ""
     ): String {
         return buildString {
+            if (nikoContext.isNotBlank()) {
+                append(nikoContext).append("\n")
+            }
             if (retrieved.isNotEmpty()) {
                 append("=== مصادر من قاعدة معرفة المستخدم ===\n")
                 retrieved.forEachIndexed { idx, item ->

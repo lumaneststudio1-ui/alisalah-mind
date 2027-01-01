@@ -9,6 +9,7 @@ import com.alisalah.mind.data.ai.AiOutcome
 import com.alisalah.mind.data.ai.AiProviderFactory
 import com.alisalah.mind.data.backup.BackupManager
 import com.alisalah.mind.data.local.AppSettingsState
+import com.alisalah.mind.data.local.CapturedEventEntity
 import com.alisalah.mind.data.local.ChatMessageEntity
 import com.alisalah.mind.data.local.ChatSessionEntity
 import com.alisalah.mind.data.local.CitedSource
@@ -16,8 +17,14 @@ import com.alisalah.mind.data.local.CollectionEntity
 import com.alisalah.mind.data.local.ItemStatus
 import com.alisalah.mind.data.local.KnowledgeItemEntity
 import com.alisalah.mind.data.local.MessageRole
+import com.alisalah.mind.data.local.PersonProfileEntity
 import com.alisalah.mind.data.local.SourceType
 import com.alisalah.mind.data.local.VaultStats
+import com.alisalah.mind.data.niko.NikoAction
+import com.alisalah.mind.data.niko.NikoActionExecutor
+import com.alisalah.mind.data.niko.NikoActionType
+import com.alisalah.mind.data.niko.NikoVoiceService
+import com.alisalah.mind.data.niko.RootBridge
 import com.alisalah.mind.data.rag.ArabicTextNormalizer
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.Job
@@ -32,7 +39,7 @@ import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 import java.io.File
 
-enum class MainTab { CHAT, LIBRARY, COLLECTIONS, SETTINGS }
+enum class MainTab { CHAT, LIBRARY, NIKO, COLLECTIONS, SETTINGS }
 
 enum class LibrarySort(val labelAr: String) {
     RECENT("الأحدث"),
@@ -111,6 +118,19 @@ class MindViewModel(application: Application) : AndroidViewModel(application) {
 
     val chunkCount: StateFlow<Int> = repo.chunkCountFlow
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), 0)
+
+    val people: StateFlow<List<PersonProfileEntity>> = repo.peopleFlow
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
+
+    val recentEvents: StateFlow<List<CapturedEventEntity>> = repo.recentEventsFlow
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
+
+    private val _rootStatusText = MutableStateFlow<String?>(null)
+    val rootStatusText: StateFlow<String?> = _rootStatusText.asStateFlow()
+
+    val isVoiceRunning: StateFlow<Boolean> = NikoVoiceService.isRunning
+    val voiceStatusText: StateFlow<String> = NikoVoiceService.statusText
+    val voiceLastHeard: StateFlow<String> = NikoVoiceService.lastHeard
 
     val messages: StateFlow<List<ChatMessageEntity>> = _activeSessionId
         .flatMapLatest { id -> if (id == null) flowOf(emptyList()) else repo.observeMessages(id) }
@@ -575,5 +595,131 @@ class MindViewModel(application: Application) : AndroidViewModel(application) {
                 _isBusy.value = false
             }
         }
+    }
+
+    // --- Niko Hub Actions ---
+    fun setAlwaysOnVoice(enabled: Boolean) {
+        val updated = _settings.value.copy(alwaysOnVoiceEnabled = enabled)
+        updateSettings(updated)
+        if (enabled) {
+            runCatching { NikoVoiceService.start(app) }
+                .onSuccess { showToast("تم تشغيل نيكو الصوتي 24 ساعة ✓") }
+                .onFailure { showToast("تعذر التشغيل: ${it.message}") }
+        } else {
+            NikoVoiceService.stop(app)
+            showToast("تم إيقاف الاستماع المستمر")
+        }
+    }
+
+    fun savePerson(person: PersonProfileEntity) {
+        viewModelScope.launch {
+            repo.savePerson(person)
+            showToast("تم حفظ بيانات «${person.name}» ✓")
+        }
+    }
+
+    fun deletePerson(person: PersonProfileEntity) {
+        viewModelScope.launch {
+            repo.deletePerson(person)
+            showToast("تم حذف جهة الشخص")
+        }
+    }
+
+    fun clearCapturedEvents() {
+        viewModelScope.launch {
+            repo.clearCapturedEvents()
+            showToast("تم مسح سجل الإشعارات المحفوظ")
+        }
+    }
+
+    fun syncContacts() {
+        viewModelScope.launch {
+            _isBusy.value = true
+            try {
+                repo.syncContacts().fold(
+                    onSuccess = { count -> showToast("تم استيراد/دمج $count جهة اتصال ✓") },
+                    onFailure = { showToast("تعذر قراءة جهات الاتصال: ${it.message}") }
+                )
+            } finally { _isBusy.value = false }
+        }
+    }
+
+    fun syncCallLog() {
+        viewModelScope.launch {
+            _isBusy.value = true
+            try {
+                repo.syncCallLog().fold(
+                    onSuccess = { count -> showToast("تم تحليل $count مكالمة وترتيب أكثر الأشخاص تواصلاً ✓") },
+                    onFailure = { showToast("تعذر قراءة سجل المكالمات: ${it.message}") }
+                )
+            } finally { _isBusy.value = false }
+        }
+    }
+
+    fun syncSms() {
+        viewModelScope.launch {
+            _isBusy.value = true
+            try {
+                repo.syncSmsToKnowledge(collectionId = 2L).fold(
+                    onSuccess = { count -> showToast("تم استيراد $count رسالة SMS آمنة (وحُجبت رموز OTP تلقائياً) ✓") },
+                    onFailure = { showToast("تعذر قراءة الرسائل: ${it.message}") }
+                )
+            } finally { _isBusy.value = false }
+        }
+    }
+
+    fun syncCalendar() {
+        viewModelScope.launch {
+            _isBusy.value = true
+            try {
+                repo.syncCalendarToKnowledge(collectionId = 2L).fold(
+                    onSuccess = { count -> showToast("تم تحديث $count موعد من التقويم ✓") },
+                    onFailure = { showToast("تعذر قراءة التقويم: ${it.message}") }
+                )
+            } finally { _isBusy.value = false }
+        }
+    }
+
+    fun checkRoot() {
+        viewModelScope.launch {
+            _rootStatusText.value = "جارٍ فحص صلاحية الروت..."
+            val ok = RootBridge.checkRootAccess()
+            _rootStatusText.value = if (ok) "صلاحية الروت متاحة ومفعّلة ✓" else "لم يتم منح صلاحية الروت للتطبيق"
+        }
+    }
+
+    fun scanRootFolder(path: String) {
+        viewModelScope.launch {
+            _isBusy.value = true
+            try {
+                repo.scanRootFolderToKnowledge(path).fold(
+                    onSuccess = { count ->
+                        _rootStatusText.value = "تمت فهرسة $count ملف نصي آمن من المجلد ✓"
+                        showToast("تمت فهرسة $count ملف نصي آمن ✓")
+                    },
+                    onFailure = {
+                        _rootStatusText.value = "⚠ ${it.message}"
+                        showToast(it.message ?: "تعذر فحص المجلد")
+                    }
+                )
+            } finally { _isBusy.value = false }
+        }
+    }
+
+    fun executeNikoAction(action: NikoAction) {
+        if (action.type == NikoActionType.SAVE_MEMORY) {
+            addNote(
+                title = action.title.ifBlank { "ذاكرة من نيكو" },
+                content = action.text,
+                collectionId = 2L,
+                tags = "نيكو,ذاكرة",
+                sourceType = SourceType.CHAT_SAVE
+            )
+            return
+        }
+        NikoActionExecutor.execute(app, action).fold(
+            onSuccess = { showToast(it) },
+            onFailure = { showToast("تعذر تنفيذ الإجراء: ${it.message}") }
+        )
     }
 }

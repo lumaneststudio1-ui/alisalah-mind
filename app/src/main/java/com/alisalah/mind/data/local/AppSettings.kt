@@ -2,6 +2,7 @@ package com.alisalah.mind.data.local
 
 import android.content.Context
 import android.content.SharedPreferences
+import com.alisalah.mind.data.niko.PrivacyGuard
 
 enum class ThemeMode(val labelAr: String) {
     SYSTEM("تلقائي (حسب النظام)"),
@@ -22,9 +23,24 @@ data class AppSettingsState(
     val openAiApiKey: String = "",
     val openAiModel: String = DEFAULT_OPENAI_MODEL,
     val strictModeDefault: Boolean = true,
-    val assistantName: String = "عقلي",
+    val assistantName: String = "نيكو",
     val customInstructions: String = "",
-    val themeMode: ThemeMode = ThemeMode.DARK
+    val themeMode: ThemeMode = ThemeMode.DARK,
+    // Niko Personalization & Phone Context
+    val nikoEnabled: Boolean = true,
+    val userName: String = "",
+    val userBio: String = "",
+    val defaultDialect: String = "لهجة ودّية طبيعية وسلسة بالعربية",
+    val communicationStyleSamples: String = "",
+    val notifCaptureEnabled: Boolean = false,
+    val allowedNotifPackages: Set<String> = PrivacyGuard.DEFAULT_ALLOWED_MESSAGING_PACKAGES,
+    val rootEnabled: Boolean = false,
+    val rootScanPath: String = "/sdcard/Documents",
+    // 24/7 Always-On Voice Assistant
+    val alwaysOnVoiceEnabled: Boolean = false,
+    val wakeWords: String = "يا نيكو, نيكو, يا عقلي, عقلي",
+    val voiceAutoSpeakReply: Boolean = true,
+    val voiceStartOnBoot: Boolean = false
 ) {
     val activeApiKey: String
         get() = when (providerType) {
@@ -76,6 +92,10 @@ class AppSettingsStore(context: Context) {
 
         val geminiEnc = prefs.getString(KEY_GEMINI_API_KEY_ENC, "").orEmpty()
         val openAiEnc = prefs.getString(KEY_OPENAI_API_KEY_ENC, "").orEmpty()
+        val allowedPkgs = prefs.getStringSet(
+            KEY_ALLOWED_NOTIF_PKGS,
+            PrivacyGuard.DEFAULT_ALLOWED_MESSAGING_PACKAGES
+        )?.toSet() ?: PrivacyGuard.DEFAULT_ALLOWED_MESSAGING_PACKAGES
 
         return AppSettingsState(
             providerType = provider,
@@ -88,9 +108,22 @@ class AppSettingsStore(context: Context) {
             openAiModel = prefs.getString(KEY_OPENAI_MODEL, AppSettingsState.DEFAULT_OPENAI_MODEL)
                 .orEmpty().ifBlank { AppSettingsState.DEFAULT_OPENAI_MODEL },
             strictModeDefault = prefs.getBoolean(KEY_STRICT_MODE, true),
-            assistantName = prefs.getString(KEY_ASSISTANT_NAME, "عقلي").orEmpty().ifBlank { "عقلي" },
+            assistantName = prefs.getString(KEY_ASSISTANT_NAME, "نيكو").orEmpty().ifBlank { "نيكو" },
             customInstructions = prefs.getString(KEY_CUSTOM_INSTRUCTIONS, "").orEmpty(),
-            themeMode = theme
+            themeMode = theme,
+            nikoEnabled = prefs.getBoolean(KEY_NIKO_ENABLED, true),
+            userName = prefs.getString(KEY_USER_NAME, "").orEmpty(),
+            userBio = prefs.getString(KEY_USER_BIO, "").orEmpty(),
+            defaultDialect = prefs.getString(KEY_DEFAULT_DIALECT, "لهجة ودّية طبيعية وسلسة بالعربية").orEmpty(),
+            communicationStyleSamples = prefs.getString(KEY_STYLE_SAMPLES, "").orEmpty(),
+            notifCaptureEnabled = prefs.getBoolean(KEY_NOTIF_CAPTURE, false),
+            allowedNotifPackages = allowedPkgs,
+            rootEnabled = prefs.getBoolean(KEY_ROOT_ENABLED, false),
+            rootScanPath = prefs.getString(KEY_ROOT_SCAN_PATH, "/sdcard/Documents").orEmpty().ifBlank { "/sdcard/Documents" },
+            alwaysOnVoiceEnabled = prefs.getBoolean(KEY_VOICE_24H, false),
+            wakeWords = prefs.getString(KEY_WAKE_WORDS, "يا نيكو, نيكو, يا عقلي, عقلي").orEmpty().ifBlank { "يا نيكو, نيكو, يا عقلي, عقلي" },
+            voiceAutoSpeakReply = prefs.getBoolean(KEY_VOICE_AUTO_SPEAK, true),
+            voiceStartOnBoot = prefs.getBoolean(KEY_VOICE_BOOT, false)
         )
     }
 
@@ -103,9 +136,22 @@ class AppSettingsStore(context: Context) {
             .putString(KEY_OPENAI_API_KEY_ENC, KeystoreCipher.encrypt(state.openAiApiKey.trim()))
             .putString(KEY_OPENAI_MODEL, state.openAiModel.trim().ifBlank { AppSettingsState.DEFAULT_OPENAI_MODEL })
             .putBoolean(KEY_STRICT_MODE, state.strictModeDefault)
-            .putString(KEY_ASSISTANT_NAME, state.assistantName.trim().ifBlank { "عقلي" })
+            .putString(KEY_ASSISTANT_NAME, state.assistantName.trim().ifBlank { "نيكو" })
             .putString(KEY_CUSTOM_INSTRUCTIONS, state.customInstructions.trim())
             .putString(KEY_THEME, state.themeMode.name)
+            .putBoolean(KEY_NIKO_ENABLED, state.nikoEnabled)
+            .putString(KEY_USER_NAME, state.userName.trim())
+            .putString(KEY_USER_BIO, state.userBio.trim())
+            .putString(KEY_DEFAULT_DIALECT, state.defaultDialect.trim())
+            .putString(KEY_STYLE_SAMPLES, state.communicationStyleSamples.trim())
+            .putBoolean(KEY_NOTIF_CAPTURE, state.notifCaptureEnabled)
+            .putStringSet(KEY_ALLOWED_NOTIF_PKGS, state.allowedNotifPackages)
+            .putBoolean(KEY_ROOT_ENABLED, state.rootEnabled)
+            .putString(KEY_ROOT_SCAN_PATH, state.rootScanPath.trim().ifBlank { "/sdcard/Documents" })
+            .putBoolean(KEY_VOICE_24H, state.alwaysOnVoiceEnabled)
+            .putString(KEY_WAKE_WORDS, state.wakeWords.trim().ifBlank { "يا نيكو, نيكو, يا عقلي, عقلي" })
+            .putBoolean(KEY_VOICE_AUTO_SPEAK, state.voiceAutoSpeakReply)
+            .putBoolean(KEY_VOICE_BOOT, state.voiceStartOnBoot)
             .apply()
     }
 
@@ -121,5 +167,18 @@ class AppSettingsStore(context: Context) {
         private const val KEY_ASSISTANT_NAME = "assistant_name"
         private const val KEY_CUSTOM_INSTRUCTIONS = "custom_instructions"
         private const val KEY_THEME = "theme_mode"
+        private const val KEY_NIKO_ENABLED = "niko_enabled"
+        private const val KEY_USER_NAME = "user_name"
+        private const val KEY_USER_BIO = "user_bio"
+        private const val KEY_DEFAULT_DIALECT = "default_dialect"
+        private const val KEY_STYLE_SAMPLES = "comm_style_samples"
+        private const val KEY_NOTIF_CAPTURE = "notif_capture_enabled"
+        private const val KEY_ALLOWED_NOTIF_PKGS = "allowed_notif_pkgs"
+        private const val KEY_ROOT_ENABLED = "root_enabled"
+        private const val KEY_ROOT_SCAN_PATH = "root_scan_path"
+        private const val KEY_VOICE_24H = "voice_24h_enabled"
+        private const val KEY_WAKE_WORDS = "voice_wake_words"
+        private const val KEY_VOICE_AUTO_SPEAK = "voice_auto_speak"
+        private const val KEY_VOICE_BOOT = "voice_start_on_boot"
     }
 }

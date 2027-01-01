@@ -129,4 +129,36 @@ interface MindDao {
 
     @Query("DELETE FROM collections")
     suspend fun deleteAllCollections()
+
+    // --- Person Profiles (Niko) ---
+    @Query("SELECT * FROM person_profiles ORDER BY interactionCount DESC, lastContactedAt DESC, name ASC")
+    fun observePeople(): Flow<List<PersonProfileEntity>>
+
+    @Query("SELECT * FROM person_profiles ORDER BY interactionCount DESC, lastContactedAt DESC, name ASC")
+    suspend fun getAllPeople(): List<PersonProfileEntity>
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun insertPerson(person: PersonProfileEntity): Long
+
+    @Update
+    suspend fun updatePerson(person: PersonProfileEntity)
+
+    @Delete
+    suspend fun deletePerson(person: PersonProfileEntity)
+
+    // --- Captured Notification Events (Niko) ---
+    @Query("SELECT * FROM captured_events ORDER BY timestamp DESC LIMIT 120")
+    fun observeRecentEvents(): Flow<List<CapturedEventEntity>>
+
+    @Query("SELECT * FROM captured_events ORDER BY timestamp DESC LIMIT :limit")
+    suspend fun getRecentEvents(limit: Int = 60): List<CapturedEventEntity>
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun insertCapturedEvent(event: CapturedEventEntity): Long
+
+    @Query("DELETE FROM captured_events WHERE id NOT IN (SELECT id FROM captured_events ORDER BY timestamp DESC LIMIT :keepLimit)")
+    suspend fun trimCapturedEvents(keepLimit: Int = 300)
+
+    @Query("DELETE FROM captured_events")
+    suspend fun clearCapturedEvents()
 }

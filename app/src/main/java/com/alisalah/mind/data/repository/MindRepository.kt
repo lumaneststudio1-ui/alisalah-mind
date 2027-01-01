@@ -17,7 +17,12 @@ import com.alisalah.mind.data.local.KnowledgeChunkEntity
 import com.alisalah.mind.data.local.KnowledgeItemEntity
 import com.alisalah.mind.data.local.MessageRole
 import com.alisalah.mind.data.local.MindDao
+import com.alisalah.mind.data.local.CapturedEventEntity
+import com.alisalah.mind.data.local.PersonProfileEntity
 import com.alisalah.mind.data.local.SourceType
+import com.alisalah.mind.data.niko.DeviceContextImporter
+import com.alisalah.mind.data.niko.NikoContextBuilder
+import com.alisalah.mind.data.niko.RootBridge
 import com.alisalah.mind.data.rag.ArabicTextNormalizer
 import com.alisalah.mind.data.rag.LocalRetriever
 import com.alisalah.mind.data.rag.RagPromptBuilder
@@ -35,6 +40,86 @@ class MindRepository(
     val itemsFlow: Flow<List<KnowledgeItemEntity>> = dao.observeAllItems()
     val sessionsFlow: Flow<List<ChatSessionEntity>> = dao.observeSessions()
     val chunkCountFlow: Flow<Int> = dao.observeChunkCount()
+    val peopleFlow: Flow<List<PersonProfileEntity>> = dao.observePeople()
+    val recentEventsFlow: Flow<List<CapturedEventEntity>> = dao.observeRecentEvents()
+
+    // --- Niko People & Device Context ---
+    suspend fun savePerson(person: PersonProfileEntity): Long = withContext(Dispatchers.IO) {
+        if (person.id == 0L) dao.insertPerson(person)
+        else {
+            dao.updatePerson(person)
+            person.id
+        }
+    }
+
+    suspend fun deletePerson(person: PersonProfileEntity) = withContext(Dispatchers.IO) {
+        dao.deletePerson(person)
+    }
+
+    suspend fun clearCapturedEvents() = withContext(Dispatchers.IO) {
+        dao.clearCapturedEvents()
+    }
+
+    suspend fun syncContacts(): Result<Int> = DeviceContextImporter.importContacts(context, dao)
+
+    suspend fun syncCallLog(): Result<Int> = DeviceContextImporter.importCallLogStats(context, dao)
+
+    suspend fun syncSmsToKnowledge(collectionId: Long = 2L): Result<Int> = withContext(Dispatchers.IO) {
+        DeviceContextImporter.readSafeSmsSummary(context).map { (count, summary) ->
+            val existing = dao.getAllItems().firstOrNull { it.title == "ملخص الرسائل النصية (SMS)" }
+            if (existing != null) {
+                updateItem(existing.copy(content = summary, collectionId = collectionId))
+            } else {
+                addTextKnowledge(
+                    title = "ملخص الرسائل النصية (SMS)",
+                    content = summary,
+                    collectionId = collectionId,
+                    sourceType = SourceType.NOTE,
+                    tags = "sms,رسائل,نيكو"
+                )
+            }
+            count
+        }
+    }
+
+    suspend fun syncCalendarToKnowledge(collectionId: Long = 2L): Result<Int> = withContext(Dispatchers.IO) {
+        DeviceContextImporter.readUpcomingCalendarSummary(context).map { (count, summary) ->
+            val existing = dao.getAllItems().firstOrNull { it.title == "مواعيدي القادمة في التقويم" }
+            if (existing != null) {
+                updateItem(existing.copy(content = summary, collectionId = collectionId))
+            } else {
+                addTextKnowledge(
+                    title = "مواعيدي القادمة في التقويم",
+                    content = summary,
+                    collectionId = collectionId,
+                    sourceType = SourceType.NOTE,
+                    tags = "تقويم,مواعيد,نيكو"
+                )
+            }
+            count
+        }
+    }
+
+    suspend fun scanRootFolderToKnowledge(folderPath: String, collectionId: Long = 1L): Result<Int> =
+        withContext(Dispatchers.IO) {
+            RootBridge.scanSafeTextFiles(folderPath).map { files ->
+                var added = 0
+                val existingPaths = dao.getAllItems().mapNotNull { it.sourceUri }.toSet()
+                for (entry in files) {
+                    if (entry.path in existingPaths) continue
+                    addTextKnowledge(
+                        title = entry.name.substringBeforeLast('.').ifBlank { entry.name },
+                        content = entry.content,
+                        collectionId = collectionId,
+                        sourceType = SourceType.DOCUMENT,
+                        tags = "روت,ملف",
+                        sourceUri = entry.path
+                    )
+                    added++
+                }
+                added
+            }
+        }
 
     fun observeMessages(sessionId: Long): Flow<List<ChatMessageEntity>> = dao.observeMessages(sessionId)
 
@@ -589,8 +674,22 @@ class MindRepository(
             return@withContext
         }
 
-        // 3) Strict mode zero-source guard
-        if (strictMode && retrieved.isEmpty()) {
+        // 3) Build Niko personal context (safe, selective, local-first)
+        val nikoContext = if (settings.nikoEnabled) {
+            val people = dao.getAllPeople()
+            val events = dao.getRecentEvents(40)
+            val deviceSummary = if (settings.rootEnabled) RootBridge.readDeviceStatusSummary() else null
+            NikoContextBuilder.buildPersonaAndDeviceContext(
+                question = cleanQuestion,
+                settings = settings,
+                people = people,
+                recentEvents = events,
+                deviceSummary = deviceSummary
+            )
+        } else ""
+
+        // 4) Strict mode zero-source guard (skip if Niko context itself carries relevant info)
+        if (strictMode && retrieved.isEmpty() && nikoContext.isBlank()) {
             dao.insertMessage(
                 ChatMessageEntity(
                     sessionId = sessionId,
@@ -606,18 +705,20 @@ class MindRepository(
             return@withContext
         }
 
-        // 4) Real-time SSE Streaming
+        // 5) Real-time SSE Streaming
         val provider = AiProviderFactory.createActive(settings)
         val systemInstruction = RagPromptBuilder.buildSystemInstruction(
             assistantName = settings.assistantName,
             strictMode = strictMode,
-            customInstructions = settings.customInstructions
+            customInstructions = settings.customInstructions,
+            nikoEnabled = settings.nikoEnabled
         )
         val userPrompt = RagPromptBuilder.buildUserPrompt(
             question = cleanQuestion,
             retrieved = retrieved,
             recentHistory = historyBefore.filterNot { it.role == MessageRole.USER && it.content == cleanQuestion && skipUserInsert },
-            strictMode = strictMode
+            strictMode = strictMode,
+            nikoContext = nikoContext
         )
 
         val accumulated = StringBuilder()

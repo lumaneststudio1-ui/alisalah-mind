@@ -38,6 +38,7 @@ import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.ChatBubbleOutline
 import androidx.compose.material.icons.rounded.Folder
 import androidx.compose.material.icons.rounded.LibraryBooks
@@ -83,6 +84,7 @@ import com.alisalah.mind.ui.components.ItemDetailSheet
 import com.alisalah.mind.ui.screens.ChatScreen
 import com.alisalah.mind.ui.screens.CollectionsScreen
 import com.alisalah.mind.ui.screens.LibraryScreen
+import com.alisalah.mind.ui.screens.NikoHubScreen
 import com.alisalah.mind.ui.screens.SettingsScreen
 import com.alisalah.mind.ui.state.MainTab
 import com.alisalah.mind.ui.state.MindViewModel
@@ -146,6 +148,12 @@ private fun MindRootScaffold(vm: MindViewModel) {
     val toastMessage by vm.toastMessage.collectAsState()
     val connectionTestStatus by vm.connectionTestStatus.collectAsState()
     val openedItem by vm.openedItem.collectAsState()
+    val people by vm.people.collectAsState()
+    val recentEvents by vm.recentEvents.collectAsState()
+    val isVoiceRunning by vm.isVoiceRunning.collectAsState()
+    val voiceStatusText by vm.voiceStatusText.collectAsState()
+    val voiceLastHeard by vm.voiceLastHeard.collectAsState()
+    val rootStatusText by vm.rootStatusText.collectAsState()
 
     var showAddSheet by remember { mutableStateOf(false) }
     var showAudioDialog by remember { mutableStateOf(false) }
@@ -240,6 +248,7 @@ private fun MindRootScaffold(vm: MindViewModel) {
                     onSelectSession = vm::selectSession,
                     onDeleteSession = vm::deleteSession,
                     onOpenSource = vm::openItemById,
+                    onExecuteAction = vm::executeNikoAction,
                     onSaveMessageToVault = vm::saveMessageToKnowledge,
                     onOpenAddSheet = { showAddSheet = true },
                     onOpenSettings = { vm.selectTab(MainTab.SETTINGS) },
@@ -267,6 +276,28 @@ private fun MindRootScaffold(vm: MindViewModel) {
                     onProcessPending = vm::processAllPending,
                     onAddClick = { showAddSheet = true },
                     onCopied = { vm.showToast("تم النسخ") }
+                )
+
+                MainTab.NIKO -> NikoHubScreen(
+                    settings = settings,
+                    people = people,
+                    recentEvents = recentEvents,
+                    isVoiceRunning = isVoiceRunning,
+                    voiceStatusText = voiceStatusText,
+                    voiceLastHeard = voiceLastHeard,
+                    rootStatusText = rootStatusText,
+                    onSaveSettings = vm::updateSettings,
+                    onToggleAlwaysOnVoice = vm::setAlwaysOnVoice,
+                    onSavePerson = vm::savePerson,
+                    onDeletePerson = vm::deletePerson,
+                    onClearEvents = vm::clearCapturedEvents,
+                    onSyncContacts = vm::syncContacts,
+                    onSyncCallLog = vm::syncCallLog,
+                    onSyncSms = vm::syncSms,
+                    onSyncCalendar = vm::syncCalendar,
+                    onCheckRoot = vm::checkRoot,
+                    onScanRootFolder = vm::scanRootFolder,
+                    onToast = vm::showToast
                 )
 
                 MainTab.COLLECTIONS -> CollectionsScreen(
@@ -411,6 +442,7 @@ private fun FloatingOneUiNavBar(
         listOf(
             NavItem(MainTab.CHAT, "المحادثة", Icons.Rounded.ChatBubbleOutline),
             NavItem(MainTab.LIBRARY, "المعرفة", Icons.Rounded.LibraryBooks),
+            NavItem(MainTab.NIKO, "نيكو", Icons.Rounded.AutoAwesome),
             NavItem(MainTab.COLLECTIONS, "الأقسام", Icons.Rounded.Folder),
             NavItem(MainTab.SETTINGS, "الإعدادات", Icons.Rounded.Settings)
         )
@@ -475,7 +507,7 @@ private fun FloatingOneUiNavBar(
                         Text(
                             text = item.label,
                             color = fg,
-                            fontSize = 11.sp,
+                            fontSize = 10.sp,
                             fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
                             maxLines = 1
                         )
