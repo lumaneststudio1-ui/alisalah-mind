@@ -1,0 +1,612 @@
+package com.alisalah.mind.data.repository
+
+import android.content.Context
+import android.net.Uri
+import com.alisalah.mind.data.ai.AiAnswerRequest
+import com.alisalah.mind.data.ai.AiOutcome
+import com.alisalah.mind.data.ai.AiProviderFactory
+import com.alisalah.mind.data.ingest.FileIngestHelper
+import com.alisalah.mind.data.ingest.WebArticleExtractor
+import com.alisalah.mind.data.local.AppSettingsState
+import com.alisalah.mind.data.local.ChatMessageEntity
+import com.alisalah.mind.data.local.ChatSessionEntity
+import com.alisalah.mind.data.local.CollectionEntity
+import com.alisalah.mind.data.local.ItemStatus
+import com.alisalah.mind.data.local.KnowledgeChunkEntity
+import com.alisalah.mind.data.local.KnowledgeItemEntity
+import com.alisalah.mind.data.local.MessageRole
+import com.alisalah.mind.data.local.MindDao
+import com.alisalah.mind.data.local.SourceType
+import com.alisalah.mind.data.rag.ArabicTextNormalizer
+import com.alisalah.mind.data.rag.LocalRetriever
+import com.alisalah.mind.data.rag.RagPromptBuilder
+import com.alisalah.mind.data.rag.TextChunker
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.withContext
+import java.io.File
+
+class MindRepository(
+    private val context: Context,
+    private val dao: MindDao
+) {
+    val collectionsFlow: Flow<List<CollectionEntity>> = dao.observeCollections()
+    val itemsFlow: Flow<List<KnowledgeItemEntity>> = dao.observeAllItems()
+    val sessionsFlow: Flow<List<ChatSessionEntity>> = dao.observeSessions()
+    val chunkCountFlow: Flow<Int> = dao.observeChunkCount()
+
+    fun observeMessages(sessionId: Long): Flow<List<ChatMessageEntity>> = dao.observeMessages(sessionId)
+
+    suspend fun getItemById(id: Long): KnowledgeItemEntity? = withContext(Dispatchers.IO) {
+        dao.getItemById(id)
+    }
+
+    // --- Collections ---
+    suspend fun createCollection(name: String, description: String, colorHex: String): Long =
+        withContext(Dispatchers.IO) {
+            dao.insertCollection(
+                CollectionEntity(
+                    name = name.trim(),
+                    description = description.trim(),
+                    colorHex = colorHex,
+                    iconName = "folder"
+                )
+            )
+        }
+
+    suspend fun updateCollection(collection: CollectionEntity) = withContext(Dispatchers.IO) {
+        dao.updateCollection(collection)
+    }
+
+    suspend fun deleteCollection(collection: CollectionEntity) = withContext(Dispatchers.IO) {
+        if (collection.isDefault || collection.id == 1L) return@withContext
+        dao.reassignCollection(sourceCollectionId = collection.id, targetCollectionId = 1L)
+        dao.reassignChunksCollection(sourceCollectionId = collection.id, targetCollectionId = 1L)
+        dao.deleteCollection(collection)
+    }
+
+    // --- Direct Knowledge Creation / Editing ---
+    suspend fun addTextKnowledge(
+        title: String,
+        content: String,
+        collectionId: Long,
+        sourceType: SourceType = SourceType.NOTE,
+        tags: String = "",
+        sourceUri: String? = null
+    ): Long = withContext(Dispatchers.IO) {
+        val cleanTitle = title.trim().ifBlank {
+            content.trim().lineSequence().firstOrNull()?.take(50)?.ifBlank { "ملاحظة جديدة" } ?: "ملاحظة جديدة"
+        }
+        val cleanContent = content.trim()
+        val norm = ArabicTextNormalizer.normalize("$cleanTitle\n$cleanContent\n$tags")
+        val now = System.currentTimeMillis()
+        val itemId = dao.insertItem(
+            KnowledgeItemEntity(
+                collectionId = collectionId,
+                title = cleanTitle,
+                content = cleanContent,
+                normalizedContent = norm,
+                sourceType = sourceType,
+                sourceUri = sourceUri,
+                tags = tags.trim(),
+                summary = cleanContent.replace('\n', ' ').take(140),
+                status = ItemStatus.READY,
+                charCount = cleanContent.length,
+                createdAt = now,
+                updatedAt = now
+            )
+        )
+        reindexItemChunks(itemId, collectionId, cleanTitle, cleanContent, sourceType)
+        itemId
+    }
+
+    suspend fun updateItem(item: KnowledgeItemEntity) = withContext(Dispatchers.IO) {
+        val norm = ArabicTextNormalizer.normalize("${item.title}\n${item.content}\n${item.tags}")
+        val updated = item.copy(
+            normalizedContent = norm,
+            summary = if (item.summary.isBlank()) item.content.replace('\n', ' ').take(140) else item.summary,
+            charCount = item.content.length,
+            status = if (item.content.isNotBlank() && item.status != ItemStatus.PROCESSING) ItemStatus.READY else item.status,
+            errorMessage = if (item.content.isNotBlank()) null else item.errorMessage,
+            updatedAt = System.currentTimeMillis()
+        )
+        dao.updateItem(updated)
+        if (updated.status == ItemStatus.READY && updated.content.isNotBlank()) {
+            reindexItemChunks(updated.id, updated.collectionId, updated.title, updated.content, updated.sourceType)
+        } else {
+            dao.deleteChunksForItem(updated.id)
+        }
+    }
+
+    suspend fun deleteItem(item: KnowledgeItemEntity) = withContext(Dispatchers.IO) {
+        dao.deleteChunksForItem(item.id)
+        dao.deleteItem(item)
+        item.sourceUri?.let { path ->
+            if (path.startsWith(context.filesDir.absolutePath)) {
+                runCatching { File(path).delete() }
+            }
+        }
+    }
+
+    private suspend fun reindexItemChunks(
+        itemId: Long,
+        collectionId: Long,
+        title: String,
+        content: String,
+        sourceType: SourceType
+    ) {
+        dao.deleteChunksForItem(itemId)
+        val drafts = TextChunker.chunk(content)
+        if (drafts.isEmpty()) return
+        dao.insertChunks(
+            drafts.map { d ->
+                KnowledgeChunkEntity(
+                    itemId = itemId,
+                    collectionId = collectionId,
+                    chunkIndex = d.index,
+                    title = title,
+                    content = d.content,
+                    normalizedContent = d.normalizedContent,
+                    sourceType = sourceType,
+                    tokenEstimate = d.tokenEstimate
+                )
+            }
+        )
+    }
+
+    // --- URL Ingestion ---
+    suspend fun ingestUrl(rawUrl: String, collectionId: Long, tags: String = ""): Result<Long> =
+        withContext(Dispatchers.IO) {
+            val normalized = WebArticleExtractor.normalizeUrl(rawUrl)
+                ?: return@withContext Result.failure(IllegalArgumentException("الرابط غير صالح"))
+
+            if (!FileIngestHelper.isOnline(context)) {
+                val id = dao.insertItem(
+                    KnowledgeItemEntity(
+                        collectionId = collectionId,
+                        title = normalized,
+                        content = "",
+                        normalizedContent = ArabicTextNormalizer.normalize(normalized),
+                        sourceType = SourceType.WEB_URL,
+                        sourceUri = normalized,
+                        tags = tags.trim(),
+                        status = ItemStatus.PENDING_EXTRACTION,
+                        errorMessage = "لا يوجد اتصال بالإنترنت حالياً — سيتم جلب محتوى الرابط عند إعادة المحاولة."
+                    )
+                )
+                return@withContext Result.success(id)
+            }
+
+            WebArticleExtractor.fetch(normalized).map { article ->
+                addTextKnowledge(
+                    title = article.title,
+                    content = article.content,
+                    collectionId = collectionId,
+                    sourceType = SourceType.WEB_URL,
+                    tags = tags,
+                    sourceUri = article.url
+                )
+            }
+        }
+
+    // --- File / Image / Audio URI Ingestion ---
+    suspend fun ingestUri(
+        uri: Uri,
+        collectionId: Long,
+        settings: AppSettingsState,
+        tags: String = "",
+        forcedSourceType: SourceType? = null
+    ): Result<Long> = withContext(Dispatchers.IO) {
+        val copied = FileIngestHelper.copyUriToVault(context, uri).getOrElse {
+            return@withContext Result.failure(it)
+        }
+        ingestLocalFile(
+            file = copied.localFile,
+            displayName = copied.displayName,
+            mimeType = copied.mimeType,
+            collectionId = collectionId,
+            settings = settings,
+            tags = tags,
+            forcedSourceType = forcedSourceType
+        )
+    }
+
+    suspend fun ingestLocalFile(
+        file: File,
+        displayName: String,
+        mimeType: String,
+        collectionId: Long,
+        settings: AppSettingsState,
+        tags: String = "",
+        forcedSourceType: SourceType? = null
+    ): Result<Long> = withContext(Dispatchers.IO) {
+        val sourceType = forcedSourceType ?: FileIngestHelper.classifySourceType(displayName, mimeType)
+
+        // 1) Try zero-cost instant local extraction for text/code/markdown/csv/json/html/docx/xlsx/pptx
+        if (sourceType == SourceType.DOCUMENT) {
+            val localText = FileIngestHelper.extractLocalTextIfSupported(file, displayName, mimeType)
+            if (!localText.isNullOrBlank()) {
+                val id = addTextKnowledge(
+                    title = displayName.substringBeforeLast('.').ifBlank { displayName },
+                    content = localText,
+                    collectionId = collectionId,
+                    sourceType = SourceType.DOCUMENT,
+                    tags = tags,
+                    sourceUri = file.absolutePath
+                )
+                val saved = dao.getItemById(id)
+                if (saved != null) {
+                    dao.updateItem(saved.copy(originalFileName = displayName, mimeType = mimeType))
+                }
+                return@withContext Result.success(id)
+            }
+        }
+
+        // 2) Insert item first so user never loses a file even if offline or API fails
+        val baseTitle = displayName.substringBeforeLast('.').ifBlank { displayName }
+        val itemId = dao.insertItem(
+            KnowledgeItemEntity(
+                collectionId = collectionId,
+                title = baseTitle,
+                content = "",
+                normalizedContent = ArabicTextNormalizer.normalize("$baseTitle $displayName $tags"),
+                sourceType = sourceType,
+                sourceUri = file.absolutePath,
+                originalFileName = displayName,
+                mimeType = mimeType,
+                tags = tags.trim(),
+                status = ItemStatus.PENDING_EXTRACTION,
+                errorMessage = null
+            )
+        )
+
+        // 3) Attempt AI extraction right away if Gemini key & internet are available
+        val item = dao.getItemById(itemId) ?: return@withContext Result.success(itemId)
+        processPendingItem(item, settings)
+        Result.success(itemId)
+    }
+
+    suspend fun processPendingItem(item: KnowledgeItemEntity, settings: AppSettingsState): String =
+        withContext(Dispatchers.IO) {
+            // URL pending fetch
+            if (item.sourceType == SourceType.WEB_URL) {
+                val url = item.sourceUri.orEmpty()
+                if (!FileIngestHelper.isOnline(context)) {
+                    dao.updateItem(
+                        item.copy(
+                            status = ItemStatus.PENDING_EXTRACTION,
+                            errorMessage = "لا يوجد اتصال بالإنترنت حالياً"
+                        )
+                    )
+                    return@withContext "بانتظار الإنترنت"
+                }
+                dao.updateItem(item.copy(status = ItemStatus.PROCESSING, errorMessage = null))
+                return@withContext WebArticleExtractor.fetch(url).fold(
+                    onSuccess = { article ->
+                        val norm = ArabicTextNormalizer.normalize("${article.title}\n${article.content}\n${item.tags}")
+                        val updated = item.copy(
+                            title = article.title,
+                            content = article.content,
+                            normalizedContent = norm,
+                            summary = article.content.replace('\n', ' ').take(150),
+                            charCount = article.content.length,
+                            status = ItemStatus.READY,
+                            errorMessage = null,
+                            updatedAt = System.currentTimeMillis()
+                        )
+                        dao.updateItem(updated)
+                        reindexItemChunks(updated.id, updated.collectionId, updated.title, updated.content, updated.sourceType)
+                        "تم جلب محتوى الرابط بنجاح ✓"
+                    },
+                    onFailure = { e ->
+                        dao.updateItem(
+                            item.copy(
+                                status = ItemStatus.ERROR,
+                                errorMessage = e.message ?: "تعذر جلب الرابط",
+                                updatedAt = System.currentTimeMillis()
+                            )
+                        )
+                        e.message ?: "تعذر جلب الرابط"
+                    }
+                )
+            }
+
+            // Local file extraction
+            val path = item.sourceUri ?: return@withContext "لا يوجد ملف مرفق"
+            val file = File(path)
+            if (!file.exists()) {
+                dao.updateItem(
+                    item.copy(status = ItemStatus.ERROR, errorMessage = "الملف المحلي غير موجود")
+                )
+                return@withContext "الملف غير موجود"
+            }
+
+            // Re-check local extraction first (no API needed)
+            if (item.sourceType == SourceType.DOCUMENT) {
+                val localText = FileIngestHelper.extractLocalTextIfSupported(
+                    file,
+                    item.originalFileName ?: file.name,
+                    item.mimeType.orEmpty()
+                )
+                if (!localText.isNullOrBlank()) {
+                    val norm = ArabicTextNormalizer.normalize("${item.title}\n$localText\n${item.tags}")
+                    val updated = item.copy(
+                        content = localText,
+                        normalizedContent = norm,
+                        summary = localText.replace('\n', ' ').take(150),
+                        charCount = localText.length,
+                        status = ItemStatus.READY,
+                        errorMessage = null,
+                        updatedAt = System.currentTimeMillis()
+                    )
+                    dao.updateItem(updated)
+                    reindexItemChunks(updated.id, updated.collectionId, updated.title, updated.content, updated.sourceType)
+                    return@withContext "تم استخراج النص محلياً ✓"
+                }
+            }
+
+            val multimodal = AiProviderFactory.createMultimodal(settings)
+            if (multimodal == null) {
+                dao.updateItem(
+                    item.copy(
+                        status = ItemStatus.PENDING_EXTRACTION,
+                        errorMessage = "أضف مفتاح Gemini API من الإعدادات لاستخراج النصوص من الصور/PDF/الصوت."
+                    )
+                )
+                return@withContext "أضف مفتاح Gemini API للاستخراج الذكي"
+            }
+
+            if (!FileIngestHelper.isOnline(context)) {
+                dao.updateItem(
+                    item.copy(
+                        status = ItemStatus.PENDING_EXTRACTION,
+                        errorMessage = "محفوظ محلياً — سيتم الاستخراج عند توفر الإنترنت."
+                    )
+                )
+                return@withContext "محفوظ محلياً بانتظار الإنترنت"
+            }
+
+            dao.updateItem(item.copy(status = ItemStatus.PROCESSING, errorMessage = null))
+
+            val outcome = when (item.sourceType) {
+                SourceType.IMAGE -> {
+                    val jpeg = FileIngestHelper.compressImageForUpload(file)
+                    if (jpeg == null) AiOutcome.Error("تعذر قراءة الصورة")
+                    else multimodal.extractFromImage(jpeg, "image/jpeg", hint = item.tags.ifBlank { null })
+                }
+                SourceType.AUDIO -> {
+                    if (file.length() > FileIngestHelper.MAX_INLINE_AUDIO_BYTES) {
+                        AiOutcome.Error("حجم الملف الصوتي أكبر من 15MB للرفع المباشر.")
+                    } else {
+                        multimodal.transcribeAudio(
+                            bytes = file.readBytes(),
+                            mimeType = item.mimeType ?: "audio/mp4",
+                            fileName = item.originalFileName ?: file.name
+                        )
+                    }
+                }
+                SourceType.DOCUMENT -> {
+                    val isPdf = item.mimeType?.contains("pdf", true) == true ||
+                        (item.originalFileName ?: file.name).endsWith(".pdf", true)
+                    if (!isPdf) {
+                        AiOutcome.Error("نوع الملف غير مدعوم للقراءة المباشرة — جرّب TXT / PDF / DOCX / XLSX / PPTX.")
+                    } else if (file.length() > FileIngestHelper.MAX_INLINE_PDF_BYTES) {
+                        AiOutcome.Error("حجم ملف PDF أكبر من 18MB للتحليل المباشر.")
+                    } else {
+                        multimodal.extractFromPdf(file.readBytes(), item.originalFileName ?: file.name)
+                    }
+                }
+                else -> AiOutcome.Error("لا يحتاج هذا العنصر لاستخراج إضافي.")
+            }
+
+            when (outcome) {
+                is AiOutcome.Success -> {
+                    val extracted = outcome.value
+                    val finalTitle = extracted.suggestedTitle?.takeIf { it.isNotBlank() } ?: item.title
+                    val finalContent = extracted.extractedText.trim()
+                    val norm = ArabicTextNormalizer.normalize("$finalTitle\n$finalContent\n${item.tags}")
+                    val updated = item.copy(
+                        title = finalTitle,
+                        content = finalContent,
+                        normalizedContent = norm,
+                        summary = extracted.summary ?: finalContent.replace('\n', ' ').take(150),
+                        charCount = finalContent.length,
+                        status = ItemStatus.READY,
+                        errorMessage = null,
+                        updatedAt = System.currentTimeMillis()
+                    )
+                    dao.updateItem(updated)
+                    reindexItemChunks(updated.id, updated.collectionId, updated.title, updated.content, updated.sourceType)
+                    "تم استخراج النص وفهرسته بنجاح ✓"
+                }
+                is AiOutcome.Error -> {
+                    dao.updateItem(
+                        item.copy(
+                            status = ItemStatus.ERROR,
+                            errorMessage = outcome.messageAr,
+                            updatedAt = System.currentTimeMillis()
+                        )
+                    )
+                    outcome.messageAr
+                }
+            }
+        }
+
+    suspend fun processAllPending(settings: AppSettingsState): Pair<Int, Int> =
+        withContext(Dispatchers.IO) {
+            val pending = dao.getPendingOrErrorItems()
+            var ok = 0
+            var fail = 0
+            for (item in pending) {
+                processPendingItem(item, settings)
+                val after = dao.getItemById(item.id)
+                if (after?.status == ItemStatus.READY) ok++ else fail++
+            }
+            ok to fail
+        }
+
+    // --- Hybrid Chat (Local RAG + Cloud AI + Offline Fallback) ---
+    suspend fun createSession(
+        title: String = "محادثة جديدة",
+        collectionFilterId: Long? = null,
+        strictMode: Boolean = true
+    ): Long = withContext(Dispatchers.IO) {
+        dao.insertSession(
+            ChatSessionEntity(
+                title = title,
+                collectionFilterId = collectionFilterId,
+                strictMode = strictMode
+            )
+        )
+    }
+
+    suspend fun deleteSession(session: ChatSessionEntity) = withContext(Dispatchers.IO) {
+        dao.deleteSession(session)
+    }
+
+    suspend fun updateSessionSettings(sessionId: Long, collectionFilterId: Long?, strictMode: Boolean) =
+        withContext(Dispatchers.IO) {
+            val session = dao.getSessionById(sessionId) ?: return@withContext
+            dao.updateSession(
+                session.copy(
+                    collectionFilterId = collectionFilterId,
+                    strictMode = strictMode,
+                    updatedAt = System.currentTimeMillis()
+                )
+            )
+        }
+
+    suspend fun sendMessage(
+        sessionId: Long,
+        question: String,
+        collectionFilterId: Long?,
+        strictMode: Boolean,
+        settings: AppSettingsState
+    ) = withContext(Dispatchers.IO) {
+        val cleanQuestion = question.trim()
+        if (cleanQuestion.isEmpty()) return@withContext
+
+        val historyBefore = dao.getMessages(sessionId)
+        val now = System.currentTimeMillis()
+        dao.insertMessage(
+            ChatMessageEntity(
+                sessionId = sessionId,
+                role = MessageRole.USER,
+                content = cleanQuestion,
+                createdAt = now
+            )
+        )
+
+        // Update session title on first message
+        val session = dao.getSessionById(sessionId)
+        if (session != null) {
+            val newTitle = if (historyBefore.isEmpty()) cleanQuestion.take(42) else session.title
+            dao.updateSession(
+                session.copy(
+                    title = newTitle,
+                    collectionFilterId = collectionFilterId,
+                    strictMode = strictMode,
+                    updatedAt = now
+                )
+            )
+        }
+
+        // 1) Local hybrid Arabic retrieval (always runs offline & instant!)
+        val candidateChunks = if (collectionFilterId != null) {
+            dao.getChunksByCollection(collectionFilterId)
+        } else {
+            dao.getAllChunks()
+        }
+        val retrieved = LocalRetriever.retrieve(cleanQuestion, candidateChunks, topK = 6)
+        val citedSources = RagPromptBuilder.toCitedSources(retrieved)
+        val sourcesJson = RagPromptBuilder.serializeSources(citedSources)
+
+        // 2) Decide Cloud AI vs Offline Retrieval fallback
+        val canCallCloud = settings.hasActiveCredentials && FileIngestHelper.isOnline(context)
+        if (!canCallCloud) {
+            val reason = if (!settings.hasActiveCredentials) "لم يتم إضافة مفتاح API" else "لا يوجد اتصال بالإنترنت"
+            val offlineText = RagPromptBuilder.buildOfflineFallbackAnswer(cleanQuestion, citedSources, reason)
+            dao.insertMessage(
+                ChatMessageEntity(
+                    sessionId = sessionId,
+                    role = MessageRole.ASSISTANT,
+                    content = offlineText,
+                    sourcesJson = sourcesJson,
+                    providerUsed = "بحث محلي",
+                    modelUsed = "Offline RAG",
+                    isOfflineFallback = true,
+                    createdAt = System.currentTimeMillis()
+                )
+            )
+            return@withContext
+        }
+
+        // 3) Strict mode fast shortcut? We still let the model reply nicely if sources exist;
+        //    if 0 sources and strict mode, return an instant zero-token honest answer!
+        if (strictMode && retrieved.isEmpty()) {
+            dao.insertMessage(
+                ChatMessageEntity(
+                    sessionId = sessionId,
+                    role = MessageRole.ASSISTANT,
+                    content = "غير موجود في معلوماتك المحفوظة حالياً.\n\n(أنت في وضع «من معلوماتي فقط» — أضف معلومة عن هذا الموضوع في تبويب «المعرفة»، أو بدّل للوضع «الهجين الذكي» للسماح بالإجابة من المعرفة العامة.)",
+                    sourcesJson = "[]",
+                    providerUsed = "حماية الصرامة",
+                    modelUsed = "Local Check",
+                    isOfflineFallback = false,
+                    createdAt = System.currentTimeMillis()
+                )
+            )
+            return@withContext
+        }
+
+        // 4) Call active AI provider
+        val provider = AiProviderFactory.createActive(settings)
+        val systemInstruction = RagPromptBuilder.buildSystemInstruction(
+            assistantName = settings.assistantName,
+            strictMode = strictMode,
+            customInstructions = settings.customInstructions
+        )
+        val userPrompt = RagPromptBuilder.buildUserPrompt(
+            question = cleanQuestion,
+            retrieved = retrieved,
+            recentHistory = historyBefore,
+            strictMode = strictMode
+        )
+
+        when (val res = provider.generateAnswer(AiAnswerRequest(systemInstruction, userPrompt))) {
+            is AiOutcome.Success -> {
+                dao.insertMessage(
+                    ChatMessageEntity(
+                        sessionId = sessionId,
+                        role = MessageRole.ASSISTANT,
+                        content = res.value,
+                        sourcesJson = sourcesJson,
+                        providerUsed = provider.displayNameAr,
+                        modelUsed = provider.modelName,
+                        isOfflineFallback = false,
+                        createdAt = System.currentTimeMillis()
+                    )
+                )
+            }
+            is AiOutcome.Error -> {
+                val fallback = RagPromptBuilder.buildOfflineFallbackAnswer(
+                    question = cleanQuestion,
+                    sources = citedSources,
+                    reasonAr = res.messageAr
+                )
+                dao.insertMessage(
+                    ChatMessageEntity(
+                        sessionId = sessionId,
+                        role = MessageRole.ASSISTANT,
+                        content = fallback,
+                        sourcesJson = sourcesJson,
+                        providerUsed = "بحث محلي (بديل)",
+                        modelUsed = "Offline RAG",
+                        isOfflineFallback = true,
+                        createdAt = System.currentTimeMillis()
+                    )
+                )
+            }
+        }
+    }
+}

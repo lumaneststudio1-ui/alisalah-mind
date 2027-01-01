@@ -1,0 +1,250 @@
+package com.alisalah.mind.data.ai
+
+import android.util.Base64
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import org.json.JSONArray
+import org.json.JSONObject
+import java.net.HttpURLConnection
+import java.net.URL
+
+class GeminiProvider(
+    private val apiKey: String,
+    override val modelName: String
+) : AiProvider {
+
+    override val providerId: String = "gemini"
+    override val displayNameAr: String = "Gemini API"
+
+    override suspend fun testConnection(): AiOutcome<String> = withContext(Dispatchers.IO) {
+        if (apiKey.isBlank()) {
+            return@withContext AiOutcome.Error("أدخل مفتاح Gemini API أولاً")
+        }
+        val payload = JSONObject().apply {
+            put("model", modelName)
+            put("store", false)
+            put("input", "Reply with OK only.")
+        }
+        when (val res = postInteraction(payload, readTimeoutMs = 20_000)) {
+            is AiOutcome.Error -> res
+            is AiOutcome.Success -> {
+                val text = GeminiResponseParser.extractOutputText(res.value)
+                if (text != null) {
+                    AiOutcome.Success("تم الاتصال بنجاح عبر $modelName ✓")
+                } else {
+                    AiOutcome.Error("تم الاتصال لكن لم يُعثر على نص في الاستجابة")
+                }
+            }
+        }
+    }
+
+    override suspend fun generateAnswer(request: AiAnswerRequest): AiOutcome<String> =
+        withContext(Dispatchers.IO) {
+            if (apiKey.isBlank()) {
+                return@withContext AiOutcome.Error("مفتاح Gemini API غير مضاف")
+            }
+            val payload = JSONObject().apply {
+                put("model", modelName)
+                put("store", false)
+                if (request.systemInstruction.isNotBlank()) {
+                    put("system_instruction", request.systemInstruction)
+                }
+                put("input", request.userPrompt)
+            }
+            when (val res = postInteraction(payload, readTimeoutMs = 60_000)) {
+                is AiOutcome.Error -> res
+                is AiOutcome.Success -> {
+                    val out = GeminiResponseParser.extractOutputText(res.value)
+                    if (out != null) {
+                        AiOutcome.Success(out.trim())
+                    } else {
+                        AiOutcome.Error("لم يرجع Gemini نصاً في الإجابة")
+                    }
+                }
+            }
+        }
+
+    override suspend fun extractFromImage(
+        bytes: ByteArray,
+        mimeType: String,
+        hint: String?
+    ): AiOutcome<ExtractionResult> = withContext(Dispatchers.IO) {
+        if (apiKey.isBlank()) {
+            return@withContext AiOutcome.Error("أضف مفتاح Gemini API لاستخراج النصوص من الصور")
+        }
+        val base64 = Base64.encodeToString(bytes, Base64.NO_WRAP)
+        val prompt = buildString {
+            append("استخرج كل النصوص الظاهرة في هذه الصورة حرفياً وبأعلى دقة (سواء كانت عربية أو إنجليزية أو مكتوبة بخط اليد)، ")
+            append("وإذا كانت فاتورة أو جدولاً أو صورة توضيحية، لخّص الأرقام والعناصر والمحتوى المهم بشكل واضح ومنظم. ")
+            if (!hint.isNullOrBlank()) append("ملاحظة من المستخدم: $hint. ")
+            append("\nأعد النتيجة بهذا التنسيق فقط:\n")
+            append("العنوان: <عنوان قصير مناسب>\n")
+            append("الملخص: <سطر واحد يلخص الصورة>\n")
+            append("النص:\n<كل النص والمعلومات المستخرجة>")
+        }
+        val input = JSONArray().apply {
+            put(JSONObject().put("type", "text").put("text", prompt))
+            put(
+                JSONObject()
+                    .put("type", "image")
+                    .put("data", base64)
+                    .put("mime_type", mimeType.ifBlank { "image/jpeg" })
+            )
+        }
+        val payload = JSONObject().apply {
+            put("model", modelName)
+            put("store", false)
+            put("input", input)
+        }
+        when (val res = postInteraction(payload, readTimeoutMs = 65_000)) {
+            is AiOutcome.Error -> res
+            is AiOutcome.Success -> {
+                val out = GeminiResponseParser.extractOutputText(res.value)
+                    ?: return@withContext AiOutcome.Error("استجابة فارغة من Gemini أثناء قراءة الصورة")
+                AiOutcome.Success(GeminiResponseParser.parseExtractedBlock(out))
+            }
+        }
+    }
+
+    override suspend fun extractFromPdf(
+        bytes: ByteArray,
+        fileName: String
+    ): AiOutcome<ExtractionResult> = withContext(Dispatchers.IO) {
+        if (apiKey.isBlank()) {
+            return@withContext AiOutcome.Error("أضف مفتاح Gemini API لاستخراج النصوص من ملفات PDF")
+        }
+        val base64 = Base64.encodeToString(bytes, Base64.NO_WRAP)
+        val prompt = buildString {
+            append("اقرأ هذا المستند PDF ($fileName) واستخرج محتواه الكامل بدقة (النصوص، العناوين، الجداول، الأرقام، والقوائم) بنفس لغته الأصلية دون اختصار المعلومات المهمة. ")
+            append("\nأعد النتيجة بهذا التنسيق:\n")
+            append("العنوان: <عنوان المستند>\n")
+            append("الملخص: <ملخص مختصر في سطر أو سطرين>\n")
+            append("النص:\n<المحتوى الكامل المستخرج>")
+        }
+        val input = JSONArray().apply {
+            put(
+                JSONObject()
+                    .put("type", "document")
+                    .put("data", base64)
+                    .put("mime_type", "application/pdf")
+            )
+            put(JSONObject().put("type", "text").put("text", prompt))
+        }
+        val payload = JSONObject().apply {
+            put("model", modelName)
+            put("store", false)
+            put("input", input)
+        }
+        when (val res = postInteraction(payload, readTimeoutMs = 95_000)) {
+            is AiOutcome.Error -> res
+            is AiOutcome.Success -> {
+                val out = GeminiResponseParser.extractOutputText(res.value)
+                    ?: return@withContext AiOutcome.Error("استجابة فارغة من Gemini أثناء قراءة PDF")
+                AiOutcome.Success(
+                    GeminiResponseParser.parseExtractedBlock(
+                        rawText = out,
+                        fallbackTitle = fileName.substringBeforeLast('.')
+                    )
+                )
+            }
+        }
+    }
+
+    override suspend fun transcribeAudio(
+        bytes: ByteArray,
+        mimeType: String,
+        fileName: String
+    ): AiOutcome<ExtractionResult> = withContext(Dispatchers.IO) {
+        if (apiKey.isBlank()) {
+            return@withContext AiOutcome.Error("أضف مفتاح Gemini API لتفريغ التسجيلات الصوتية")
+        }
+        val base64 = Base64.encodeToString(bytes, Base64.NO_WRAP)
+        val safeMime = normalizeAudioMime(mimeType, fileName)
+        val prompt = buildString {
+            append("فرّغ هذا التسجيل الصوتي إلى نص واضح ودقيق بنفس اللغة واللهجة (مع فهم العربية الفصحى واللهجات العربية والمصطلحات الإنجليزية إن وجدت). ")
+            append("لا تضف كلاماً من عندك، وحافظ على الأسماء والأرقام والتواريخ كما وردت.\n")
+            append("أعد النتيجة بهذا التنسيق:\n")
+            append("العنوان: <عنوان قصير للملاحظة الصوتية>\n")
+            append("الملخص: <ملخص في سطر واحد>\n")
+            append("النص:\n<التفريغ الكامل للتسجيل>")
+        }
+        val input = JSONArray().apply {
+            put(JSONObject().put("type", "text").put("text", prompt))
+            put(
+                JSONObject()
+                    .put("type", "audio")
+                    .put("data", base64)
+                    .put("mime_type", safeMime)
+            )
+        }
+        val payload = JSONObject().apply {
+            put("model", modelName)
+            put("store", false)
+            put("input", input)
+        }
+        when (val res = postInteraction(payload, readTimeoutMs = 95_000)) {
+            is AiOutcome.Error -> res
+            is AiOutcome.Success -> {
+                val out = GeminiResponseParser.extractOutputText(res.value)
+                    ?: return@withContext AiOutcome.Error("استجابة فارغة من Gemini أثناء تفريغ الصوت")
+                AiOutcome.Success(
+                    GeminiResponseParser.parseExtractedBlock(
+                        rawText = out,
+                        fallbackTitle = fileName.substringBeforeLast('.')
+                    )
+                )
+            }
+        }
+    }
+
+    private fun normalizeAudioMime(mimeType: String, fileName: String): String {
+        val m = mimeType.lowercase()
+        if (m.startsWith("audio/") && m != "audio/mpeg3") return m
+        return when (fileName.substringAfterLast('.', "").lowercase()) {
+            "mp3" -> "audio/mp3"
+            "m4a", "mp4" -> "audio/mp4"
+            "wav" -> "audio/wav"
+            "ogg", "opus" -> "audio/ogg"
+            "aac" -> "audio/aac"
+            "flac" -> "audio/flac"
+            else -> "audio/mp4"
+        }
+    }
+
+    private fun postInteraction(body: JSONObject, readTimeoutMs: Int): AiOutcome<String> {
+        var conn: HttpURLConnection? = null
+        return try {
+            conn = (URL(ENDPOINT).openConnection() as HttpURLConnection).apply {
+                requestMethod = "POST"
+                connectTimeout = CONNECT_TIMEOUT_MS
+                readTimeout = readTimeoutMs
+                doOutput = true
+                setRequestProperty("Content-Type", "application/json; charset=UTF-8")
+                setRequestProperty("x-goog-api-key", apiKey.trim())
+                setRequestProperty("Api-Revision", API_REVISION)
+            }
+            conn.outputStream.use { out ->
+                out.write(body.toString().toByteArray(Charsets.UTF_8))
+                out.flush()
+            }
+            val code = conn.responseCode
+            val stream = if (code in 200..299) conn.inputStream else conn.errorStream
+            val text = stream?.bufferedReader(Charsets.UTF_8)?.use { it.readText() } ?: ""
+            if (code in 200..299) {
+                AiOutcome.Success(text)
+            } else {
+                AiOutcome.Error(GeminiResponseParser.mapHttpErrorAr(displayNameAr, code, text))
+            }
+        } catch (e: Exception) {
+            AiOutcome.Error("تعذر الاتصال بـ Gemini: ${e.message ?: "تحقق من اتصال الإنترنت"}")
+        } finally {
+            conn?.disconnect()
+        }
+    }
+
+    companion object {
+        private const val ENDPOINT = "https://generativelanguage.googleapis.com/v1beta/interactions"
+        private const val API_REVISION = "2026-05-20"
+        private const val CONNECT_TIMEOUT_MS = 15_000
+    }
+}

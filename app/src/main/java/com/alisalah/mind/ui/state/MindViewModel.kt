@@ -1,0 +1,484 @@
+package com.alisalah.mind.ui.state
+
+import android.app.Application
+import android.net.Uri
+import androidx.lifecycle.AndroidViewModel
+import androidx.lifecycle.viewModelScope
+import com.alisalah.mind.MindApp
+import com.alisalah.mind.data.ai.AiOutcome
+import com.alisalah.mind.data.ai.AiProviderFactory
+import com.alisalah.mind.data.backup.BackupManager
+import com.alisalah.mind.data.local.AppSettingsState
+import com.alisalah.mind.data.local.ChatMessageEntity
+import com.alisalah.mind.data.local.ChatSessionEntity
+import com.alisalah.mind.data.local.CollectionEntity
+import com.alisalah.mind.data.local.ItemStatus
+import com.alisalah.mind.data.local.KnowledgeItemEntity
+import com.alisalah.mind.data.local.SourceType
+import com.alisalah.mind.data.local.VaultStats
+import com.alisalah.mind.data.rag.ArabicTextNormalizer
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharingStarted
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.flatMapLatest
+import kotlinx.coroutines.flow.flowOf
+import kotlinx.coroutines.flow.stateIn
+import kotlinx.coroutines.launch
+import java.io.File
+
+enum class MainTab { CHAT, LIBRARY, COLLECTIONS, SETTINGS }
+
+@OptIn(ExperimentalCoroutinesApi::class)
+class MindViewModel(application: Application) : AndroidViewModel(application) {
+    private val app = application as MindApp
+    private val repo = app.repository
+    private val settingsStore = app.settingsStore
+
+    private val _selectedTab = MutableStateFlow(MainTab.CHAT)
+    val selectedTab: StateFlow<MainTab> = _selectedTab.asStateFlow()
+
+    private val _settings = MutableStateFlow(settingsStore.load())
+    val settings: StateFlow<AppSettingsState> = _settings.asStateFlow()
+
+    private val _toastMessage = MutableStateFlow<String?>(null)
+    val toastMessage: StateFlow<String?> = _toastMessage.asStateFlow()
+
+    private val _isBusy = MutableStateFlow(false)
+    val isBusy: StateFlow<Boolean> = _isBusy.asStateFlow()
+
+    private val _isSending = MutableStateFlow(false)
+    val isSending: StateFlow<Boolean> = _isSending.asStateFlow()
+
+    private val _connectionTestStatus = MutableStateFlow<String?>(null)
+    val connectionTestStatus: StateFlow<String?> = _connectionTestStatus.asStateFlow()
+
+    private val _activeSessionId = MutableStateFlow<Long?>(null)
+    val activeSessionId: StateFlow<Long?> = _activeSessionId.asStateFlow()
+
+    private val _chatCollectionFilterId = MutableStateFlow<Long?>(null)
+    val chatCollectionFilterId: StateFlow<Long?> = _chatCollectionFilterId.asStateFlow()
+
+    private val _chatStrictMode = MutableStateFlow(_settings.value.strictModeDefault)
+    val chatStrictMode: StateFlow<Boolean> = _chatStrictMode.asStateFlow()
+
+    // Library filters
+    private val _libraryQuery = MutableStateFlow("")
+    val libraryQuery: StateFlow<String> = _libraryQuery.asStateFlow()
+
+    private val _libraryCollectionId = MutableStateFlow<Long?>(null)
+    val libraryCollectionId: StateFlow<Long?> = _libraryCollectionId.asStateFlow()
+
+    private val _librarySourceFilter = MutableStateFlow<SourceType?>(null)
+    val librarySourceFilter: StateFlow<SourceType?> = _librarySourceFilter.asStateFlow()
+
+    // Detail dialog
+    private val _openedItem = MutableStateFlow<KnowledgeItemEntity?>(null)
+    val openedItem: StateFlow<KnowledgeItemEntity?> = _openedItem.asStateFlow()
+
+    // Streams from Room
+    val collections: StateFlow<List<CollectionEntity>> = repo.collectionsFlow
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
+
+    val allItems: StateFlow<List<KnowledgeItemEntity>> = repo.itemsFlow
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
+
+    val sessions: StateFlow<List<ChatSessionEntity>> = repo.sessionsFlow
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
+
+    val chunkCount: StateFlow<Int> = repo.chunkCountFlow
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), 0)
+
+    val messages: StateFlow<List<ChatMessageEntity>> = _activeSessionId
+        .flatMapLatest { id -> if (id == null) flowOf(emptyList()) else repo.observeMessages(id) }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
+
+    val filteredItems: StateFlow<List<KnowledgeItemEntity>> = combine(
+        allItems,
+        _libraryQuery,
+        _libraryCollectionId,
+        _librarySourceFilter
+    ) { items, query, colId, sourceType ->
+        val normQuery = ArabicTextNormalizer.normalize(query)
+        val qTokens = ArabicTextNormalizer.tokenize(query, removeStopWords = false)
+        items.filter { item ->
+            val colOk = colId == null || item.collectionId == colId
+            val srcOk = sourceType == null || item.sourceType == sourceType
+            val qOk = if (normQuery.isBlank()) true else {
+                item.normalizedContent.contains(normQuery) ||
+                    qTokens.all { t ->
+                        item.normalizedContent.contains(t) ||
+                            item.normalizedContent.contains(ArabicTextNormalizer.stemVariant(t))
+                    }
+            }
+            colOk && srcOk && qOk
+        }
+    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
+
+    val vaultStats: StateFlow<VaultStats> = combine(
+        allItems,
+        collections,
+        sessions,
+        chunkCount
+    ) { items, cols, sess, chunks ->
+        VaultStats(
+            totalItems = items.size,
+            totalChunks = chunks,
+            pendingItems = items.count { it.status == ItemStatus.PENDING_EXTRACTION },
+            errorItems = items.count { it.status == ItemStatus.ERROR },
+            totalCollections = cols.size,
+            totalSessions = sess.size,
+            totalChars = items.sumOf { it.charCount.toLong() }
+        )
+    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), VaultStats())
+
+    init {
+        viewModelScope.launch {
+            sessions.collect { list ->
+                if (_activeSessionId.value == null && list.isNotEmpty()) {
+                    val first = list.first()
+                    _activeSessionId.value = first.id
+                    _chatCollectionFilterId.value = first.collectionFilterId
+                    _chatStrictMode.value = first.strictMode
+                }
+            }
+        }
+    }
+
+    fun selectTab(tab: MainTab) { _selectedTab.value = tab }
+    fun clearToast() { _toastMessage.value = null }
+    fun showToast(msg: String) { _toastMessage.value = msg }
+
+    fun setLibraryQuery(q: String) { _libraryQuery.value = q }
+    fun setLibraryCollection(id: Long?) { _libraryCollectionId.value = id }
+    fun setLibrarySourceFilter(type: SourceType?) { _librarySourceFilter.value = type }
+
+    fun openCollectionInLibrary(collectionId: Long) {
+        _libraryCollectionId.value = collectionId
+        _librarySourceFilter.value = null
+        _selectedTab.value = MainTab.LIBRARY
+    }
+
+    fun openCollectionInChat(collectionId: Long?) {
+        _chatCollectionFilterId.value = collectionId
+        _selectedTab.value = MainTab.CHAT
+    }
+
+    fun setChatCollectionFilter(id: Long?) {
+        _chatCollectionFilterId.value = id
+        val sId = _activeSessionId.value ?: return
+        viewModelScope.launch {
+            repo.updateSessionSettings(sId, id, _chatStrictMode.value)
+        }
+    }
+
+    fun setChatStrictMode(strict: Boolean) {
+        _chatStrictMode.value = strict
+        val sId = _activeSessionId.value ?: return
+        viewModelScope.launch {
+            repo.updateSessionSettings(sId, _chatCollectionFilterId.value, strict)
+        }
+    }
+
+    fun startNewChat() {
+        viewModelScope.launch {
+            val id = repo.createSession(
+                title = "محادثة جديدة",
+                collectionFilterId = _chatCollectionFilterId.value,
+                strictMode = _settings.value.strictModeDefault
+            )
+            _activeSessionId.value = id
+            _chatStrictMode.value = _settings.value.strictModeDefault
+        }
+    }
+
+    fun selectSession(session: ChatSessionEntity) {
+        _activeSessionId.value = session.id
+        _chatCollectionFilterId.value = session.collectionFilterId
+        _chatStrictMode.value = session.strictMode
+    }
+
+    fun deleteSession(session: ChatSessionEntity) {
+        viewModelScope.launch {
+            repo.deleteSession(session)
+            if (_activeSessionId.value == session.id) {
+                _activeSessionId.value = null
+            }
+            showToast("تم حذف المحادثة")
+        }
+    }
+
+    fun sendChatMessage(question: String) {
+        val trimmed = question.trim()
+        if (trimmed.isEmpty() || _isSending.value) return
+        viewModelScope.launch {
+            _isSending.value = true
+            try {
+                val sId = _activeSessionId.value ?: repo.createSession(
+                    title = trimmed.take(40),
+                    collectionFilterId = _chatCollectionFilterId.value,
+                    strictMode = _chatStrictMode.value
+                ).also { _activeSessionId.value = it }
+
+                repo.sendMessage(
+                    sessionId = sId,
+                    question = trimmed,
+                    collectionFilterId = _chatCollectionFilterId.value,
+                    strictMode = _chatStrictMode.value,
+                    settings = _settings.value
+                )
+            } finally {
+                _isSending.value = false
+            }
+        }
+    }
+
+    fun saveMessageToKnowledge(text: String, isUser: Boolean) {
+        viewModelScope.launch {
+            val title = if (isUser) "سؤال محفوظ: ${text.take(36)}" else "خلاصة من المحادثة: ${text.take(36)}"
+            repo.addTextKnowledge(
+                title = title,
+                content = text,
+                collectionId = _chatCollectionFilterId.value ?: 1L,
+                sourceType = SourceType.CHAT_SAVE
+            )
+            showToast("تم الحفظ في قاعدة معلوماتك ✓")
+        }
+    }
+
+    // --- Knowledge Item Actions ---
+    fun openItemById(id: Long) {
+        viewModelScope.launch {
+            val item = repo.getItemById(id)
+            if (item != null) _openedItem.value = item
+            else showToast("هذا المصدر لم يعد موجوداً")
+        }
+    }
+
+    fun openItem(item: KnowledgeItemEntity) { _openedItem.value = item }
+    fun closeItemDetail() { _openedItem.value = null }
+
+    fun addNote(title: String, content: String, collectionId: Long, tags: String, sourceType: SourceType = SourceType.NOTE) {
+        if (content.isBlank()) {
+            showToast("اكتب محتوى المعلومة أولاً")
+            return
+        }
+        viewModelScope.launch {
+            repo.addTextKnowledge(title, content, collectionId, sourceType, tags)
+            showToast("تمت الإضافة والفهرسة بنجاح ✓")
+        }
+    }
+
+    fun addFaq(question: String, answer: String, collectionId: Long, tags: String) {
+        if (question.isBlank() || answer.isBlank()) {
+            showToast("أدخل السؤال والجواب معاً")
+            return
+        }
+        viewModelScope.launch {
+            repo.addTextKnowledge(
+                title = question.trim(),
+                content = "السؤال: ${question.trim()}\nالجواب: ${answer.trim()}",
+                collectionId = collectionId,
+                sourceType = SourceType.FAQ,
+                tags = tags
+            )
+            showToast("تم حفظ السؤال والجواب ✓")
+        }
+    }
+
+    fun addUrl(url: String, collectionId: Long, tags: String) {
+        if (url.isBlank()) {
+            showToast("أدخل الرابط أولاً")
+            return
+        }
+        viewModelScope.launch {
+            _isBusy.value = true
+            try {
+                repo.ingestUrl(url, collectionId, tags).fold(
+                    onSuccess = { showToast("تم حفظ الرابط وجلب محتواه ✓") },
+                    onFailure = { showToast(it.message ?: "تعذر جلب الرابط") }
+                )
+            } finally {
+                _isBusy.value = false
+            }
+        }
+    }
+
+    fun ingestUris(uris: List<Uri>, collectionId: Long, forcedSourceType: SourceType? = null) {
+        if (uris.isEmpty()) return
+        viewModelScope.launch {
+            _isBusy.value = true
+            try {
+                var ok = 0
+                var failed = 0
+                for (uri in uris) {
+                    repo.ingestUri(uri, collectionId, _settings.value, forcedSourceType = forcedSourceType)
+                        .onSuccess { ok++ }
+                        .onFailure { failed++ }
+                }
+                val msg = when {
+                    failed == 0 && ok == 1 -> "تم استيراد الملف ومعالجته ✓"
+                    failed == 0 -> "تم استيراد $ok ملفات ✓"
+                    else -> "تم حفظ $ok ملفات، وتعذر $failed"
+                }
+                showToast(msg)
+            } finally {
+                _isBusy.value = false
+            }
+        }
+    }
+
+    fun ingestRecordedAudio(file: File, collectionId: Long) {
+        viewModelScope.launch {
+            _isBusy.value = true
+            try {
+                val displayName = "تسجيل صوتي ${java.text.SimpleDateFormat("MM-dd HH:mm", java.util.Locale.US).format(java.util.Date())}.m4a"
+                repo.ingestLocalFile(
+                    file = file,
+                    displayName = displayName,
+                    mimeType = "audio/mp4",
+                    collectionId = collectionId,
+                    settings = _settings.value,
+                    forcedSourceType = SourceType.AUDIO
+                )
+                showToast("تم حفظ التسجيل الصوتي ومعالجته ✓")
+            } finally {
+                _isBusy.value = false
+            }
+        }
+    }
+
+    fun updateItem(item: KnowledgeItemEntity) {
+        viewModelScope.launch {
+            repo.updateItem(item)
+            _openedItem.value = repo.getItemById(item.id)
+            showToast("تم حفظ التعديلات ✓")
+        }
+    }
+
+    fun togglePin(item: KnowledgeItemEntity) {
+        viewModelScope.launch {
+            repo.updateItem(item.copy(isPinned = !item.isPinned))
+            _openedItem.value = repo.getItemById(item.id)
+        }
+    }
+
+    fun retryExtraction(item: KnowledgeItemEntity) {
+        viewModelScope.launch {
+            _isBusy.value = true
+            try {
+                val msg = repo.processPendingItem(item, _settings.value)
+                _openedItem.value = repo.getItemById(item.id)
+                showToast(msg)
+            } finally {
+                _isBusy.value = false
+            }
+        }
+    }
+
+    fun processAllPending() {
+        viewModelScope.launch {
+            _isBusy.value = true
+            try {
+                val (ok, fail) = repo.processAllPending(_settings.value)
+                showToast(
+                    when {
+                        ok == 0 && fail == 0 -> "لا توجد عناصر معلّقة حالياً"
+                        fail == 0 -> "تمت معالجة $ok عناصر بنجاح ✓"
+                        else -> "تمت معالجة $ok، وبقي $fail يحتاج مراجعة أو إنترنت"
+                    }
+                )
+            } finally {
+                _isBusy.value = false
+            }
+        }
+    }
+
+    fun deleteItem(item: KnowledgeItemEntity) {
+        viewModelScope.launch {
+            repo.deleteItem(item)
+            if (_openedItem.value?.id == item.id) _openedItem.value = null
+            showToast("تم حذف المعلومة")
+        }
+    }
+
+    // --- Collections ---
+    fun addCollection(name: String, description: String, colorHex: String) {
+        if (name.isBlank()) {
+            showToast("أدخل اسم القسم")
+            return
+        }
+        viewModelScope.launch {
+            repo.createCollection(name, description, colorHex)
+            showToast("تم إنشاء القسم «${name.trim()}» ✓")
+        }
+    }
+
+    fun updateCollection(collection: CollectionEntity) {
+        viewModelScope.launch {
+            repo.updateCollection(collection)
+            showToast("تم تحديث القسم ✓")
+        }
+    }
+
+    fun deleteCollection(collection: CollectionEntity) {
+        viewModelScope.launch {
+            repo.deleteCollection(collection)
+            if (_libraryCollectionId.value == collection.id) _libraryCollectionId.value = null
+            if (_chatCollectionFilterId.value == collection.id) _chatCollectionFilterId.value = null
+            showToast("تم حذف القسم ونقل محتواه إلى «عام»")
+        }
+    }
+
+    // --- Settings & Backup ---
+    fun updateSettings(newState: AppSettingsState) {
+        _settings.value = newState
+        settingsStore.save(newState)
+        _connectionTestStatus.value = null
+    }
+
+    fun testAiConnection() {
+        viewModelScope.launch {
+            _connectionTestStatus.value = "جارٍ اختبار الاتصال..."
+            val provider = AiProviderFactory.createActive(_settings.value)
+            _connectionTestStatus.value = when (val res = provider.testConnection()) {
+                is AiOutcome.Success -> res.value
+                is AiOutcome.Error -> "⚠ ${res.messageAr}"
+            }
+        }
+    }
+
+    fun exportBackup(uri: Uri) {
+        viewModelScope.launch {
+            _isBusy.value = true
+            try {
+                BackupManager.exportToUri(app, app.database.mindDao(), uri).fold(
+                    onSuccess = { s ->
+                        showToast("تم تصدير النسخة الاحتياطية (${s.items} معلومة، ${s.sessions} محادثة) ✓")
+                    },
+                    onFailure = { showToast("فشل التصدير: ${it.message}") }
+                )
+            } finally {
+                _isBusy.value = false
+            }
+        }
+    }
+
+    fun importBackup(uri: Uri) {
+        viewModelScope.launch {
+            _isBusy.value = true
+            try {
+                BackupManager.importFromUri(app, app.database.mindDao(), uri).fold(
+                    onSuccess = { s ->
+                        showToast("تم الاستيراد (${s.items} معلومة جديدة، ${s.collections} قسم جديد) ✓")
+                    },
+                    onFailure = { showToast("فشل الاستيراد: ${it.message}") }
+                )
+            } finally {
+                _isBusy.value = false
+            }
+        }
+    }
+}
