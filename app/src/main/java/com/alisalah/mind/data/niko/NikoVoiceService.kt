@@ -19,10 +19,14 @@ import android.speech.RecognizerIntent
 import android.speech.SpeechRecognizer
 import android.speech.tts.TextToSpeech
 import android.speech.tts.UtteranceProgressListener
+import android.util.Log
 import androidx.core.app.NotificationCompat
 import androidx.core.content.ContextCompat
 import com.alisalah.mind.MainActivity
 import com.alisalah.mind.MindApp
+import com.alisalah.mind.data.agent.AudioCaptureHelper
+import com.alisalah.mind.data.agent.MindAccessibilityService
+import com.alisalah.mind.data.agent.YazanScreenAgent
 import com.alisalah.mind.data.ai.AiOutcome
 import com.alisalah.mind.data.ai.GeminiResponseParser
 import com.alisalah.mind.data.ai.GeminiTtsClient
@@ -57,6 +61,10 @@ class NikoVoiceService : Service() {
     private var awaitingCommandAfterWake = false
     private var destroyed = false
     private var activeVoiceSessionId: Long? = null
+    private var useLocaleFallback = false
+    private var consecutiveErrors = 0
+    private var wakeAudioJob: Job? = null
+    private var wakeAudioStop = AtomicBoolean(false)
 
     override fun onBind(intent: Intent?): IBinder? = null
 
@@ -127,15 +135,71 @@ class NikoVoiceService : Service() {
             isSpeaking = false
             if (destroyed || isPaused || isThinking) return@post
             if (utteranceId == "wake_ack") {
-                awaitingCommandAfterWake = true
-                _statusText.value = "تفضّل، أسمعك الآن..."
-                updateNotification("أسمع سؤالك الآن...")
+                // Hand off immediately to direct AudioRecord + Gemini Audio (bypasses flaky GoogleTTSRecognitionService!)
+                captureFollowUpViaAudioRecord()
             } else {
                 awaitingCommandAfterWake = false
                 _statusText.value = "جاهز ويستمع لك (قل: يا يزن)"
                 updateNotification("يزن يستمع الآن — قل «يا يزن»")
+                scheduleRestart(350L)
             }
-            scheduleRestart(350L)
+        }
+    }
+
+    private fun captureFollowUpViaAudioRecord() {
+        val app = application as MindApp
+        val settings = app.settingsStore.load()
+        val a11ySvc = MindAccessibilityService.getInstance()
+        if (settings.geminiApiKey.isBlank()) {
+            awaitingCommandAfterWake = true
+            _statusText.value = "تفضّل، أسمعك الآن..."
+            scheduleRestart(250L)
+            return
+        }
+        isThinking = true
+        stopRecognizer()
+        val stopFlag = AtomicBoolean(false)
+        wakeAudioStop = stopFlag
+        _statusText.value = "أسمع سؤالك الآن..."
+        updateNotification("يزن يستمع لطلبك...")
+
+        wakeAudioJob = serviceScope.launch {
+            val wavRes = AudioCaptureHelper.recordUtteranceWav(
+                stopSignal = stopFlag,
+                onStatus = { msg -> _statusText.value = msg }
+            )
+            val wav = wavRes.getOrElse {
+                Log.w("NikoVoice", "AudioRecord follow-up failed: ${it.message}")
+                isThinking = false
+                _statusText.value = it.message ?: "لم أسمع صوتاً"
+                scheduleRestart(600L)
+                return@launch
+            }
+            if (a11ySvc != null) {
+                val res = YazanScreenAgent.runAutonomousTask(
+                    context = this@NikoVoiceService,
+                    service = a11ySvc,
+                    settings = settings,
+                    dao = app.database.mindDao(),
+                    repo = app.repository,
+                    initialAudioWav = wav,
+                    cancelFlag = stopFlag,
+                    overlay = null,
+                    speakFinalReply = false
+                )
+                val reply = res.getOrElse { it.message ?: "تم التنفيذ" }
+                isThinking = false
+                if (settings.voiceAutoSpeakReply) {
+                    mainHandler.post { speak(reply, "voice_reply") }
+                } else {
+                    postReplyNotification(reply)
+                    scheduleRestart(700L)
+                }
+            } else {
+                isThinking = false
+                _statusText.value = "فعّل «تحكم وقارئ شاشة يزن» لتنفيذ الأوامر على الشاشة"
+                mainHandler.post { speak("فعّل تسهيلات الاستخدام ليزن حتى أتحكم بالشاشة، أو استخدم المكالمة الحيّة.", "voice_err") }
+            }
         }
     }
 
@@ -209,16 +273,21 @@ class NikoVoiceService : Service() {
                 sr.setRecognitionListener(listener)
                 val intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
                     putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
-                    putExtra(RecognizerIntent.EXTRA_LANGUAGE, "ar")
-                    putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, false)
+                    if (!useLocaleFallback) {
+                        val tag = Locale.getDefault().toLanguageTag().takeIf { it.startsWith("ar") } ?: "ar-SA"
+                        putExtra(RecognizerIntent.EXTRA_LANGUAGE, tag)
+                    }
+                    putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, true)
                     putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 3)
                     putExtra(RecognizerIntent.EXTRA_CALLING_PACKAGE, packageName)
                 }
                 recognizer = sr
+                Log.d("NikoVoice", "Starting SpeechRecognizer (fallbackNoLocale=$useLocaleFallback)")
                 sr.startListening(intent)
             }.onFailure {
-                _statusText.value = "تعذر تشغيل الميكروفون: ${it.message ?: "أعد المحاولة"}"
-                scheduleRestart(3000L)
+                Log.e("NikoVoice", "SpeechRecognizer start failed", it)
+                _statusText.value = "اضغط على الكرة العائمة للتحدث مباشرة (تعذر الاستماع الخلفي: ${it.message ?: "خطأ"})"
+                scheduleRestart(3500L)
             }
         }
     }
@@ -250,17 +319,38 @@ class NikoVoiceService : Service() {
         override fun onEvent(eventType: Int, params: Bundle?) = Unit
 
         override fun onError(error: Int) {
+            consecutiveErrors++
+            Log.w("NikoVoice", "SpeechRecognizer onError code=$error count=$consecutiveErrors")
+            if (error == SpeechRecognizer.ERROR_LANGUAGE_NOT_SUPPORTED ||
+                error == SpeechRecognizer.ERROR_LANGUAGE_UNAVAILABLE
+            ) {
+                useLocaleFallback = true
+            }
+            val humanErr = when (error) {
+                SpeechRecognizer.ERROR_AUDIO -> "مشكلة في الميكروفون"
+                SpeechRecognizer.ERROR_CLIENT -> "اضغط الكرة العائمة للتحدث مباشرة"
+                SpeechRecognizer.ERROR_NETWORK, SpeechRecognizer.ERROR_NETWORK_TIMEOUT -> "لا يوجد اتصال للتعرّف الخلفي — استخدم الكرة العائمة"
+                SpeechRecognizer.ERROR_LANGUAGE_NOT_SUPPORTED, SpeechRecognizer.ERROR_LANGUAGE_UNAVAILABLE -> "حزمة العربية غير متاحة في محرك Google — سأحاول بلغة النظام"
+                SpeechRecognizer.ERROR_RECOGNIZER_BUSY -> "محرّك الصوت مشغول — يعيد المحاولة"
+                SpeechRecognizer.ERROR_TOO_MANY_REQUESTS -> "كثرة طلبات Google STT — استخدم الكرة العائمة"
+                SpeechRecognizer.ERROR_SERVER_DISCONNECTED -> "انقطع محرك Google — يعيد الاتصال"
+                else -> null
+            }
+            if (humanErr != null && consecutiveErrors >= 2) {
+                _statusText.value = humanErr
+            }
             val backoff = when (error) {
-                SpeechRecognizer.ERROR_RECOGNIZER_BUSY -> 2200L
-                SpeechRecognizer.ERROR_NO_MATCH, SpeechRecognizer.ERROR_SPEECH_TIMEOUT -> 700L
-                SpeechRecognizer.ERROR_NETWORK, SpeechRecognizer.ERROR_NETWORK_TIMEOUT -> 4000L
+                SpeechRecognizer.ERROR_RECOGNIZER_BUSY -> 2500L
+                SpeechRecognizer.ERROR_NO_MATCH, SpeechRecognizer.ERROR_SPEECH_TIMEOUT -> 800L
+                SpeechRecognizer.ERROR_NETWORK, SpeechRecognizer.ERROR_NETWORK_TIMEOUT, SpeechRecognizer.ERROR_TOO_MANY_REQUESTS -> 5000L
+                SpeechRecognizer.ERROR_CLIENT -> 4000L
                 SpeechRecognizer.ERROR_INSUFFICIENT_PERMISSIONS -> {
                     _statusText.value = "امنح إذن الميكروفون لتشغيل يزن الصوتي"
                     updateNotification("ينقص إذن الميكروفون")
                     stopSelf()
                     return
                 }
-                else -> 1800L
+                else -> 2200L
             }
             if (awaitingCommandAfterWake && error == SpeechRecognizer.ERROR_NO_MATCH) {
                 awaitingCommandAfterWake = false
@@ -271,8 +361,10 @@ class NikoVoiceService : Service() {
         }
 
         override fun onResults(results: Bundle?) {
+            consecutiveErrors = 0
             val heardList = results?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION).orEmpty()
             val best = heardList.firstOrNull().orEmpty().trim()
+            Log.d("NikoVoice", "SpeechRecognizer heard: '$best'")
             if (best.isEmpty()) {
                 scheduleRestart(700L)
                 return
@@ -312,7 +404,32 @@ class NikoVoiceService : Service() {
             val settings = app.settingsStore.load()
             val repo = app.repository
             val dao = app.database.mindDao()
+            val a11ySvc = MindAccessibilityService.getInstance()
             try {
+                // If Accessibility is enabled and Gemini API is ready, let YazanScreenAgent handle screen/app tasks directly!
+                if (a11ySvc != null && settings.geminiApiKey.isNotBlank()) {
+                    val agentRes = YazanScreenAgent.runAutonomousTask(
+                        context = this@NikoVoiceService,
+                        service = a11ySvc,
+                        settings = settings,
+                        dao = dao,
+                        repo = repo,
+                        initialTextGoal = question,
+                        cancelFlag = AtomicBoolean(false),
+                        overlay = null,
+                        speakFinalReply = false
+                    )
+                    val replyText = agentRes.getOrElse { it.message ?: "تم التنفيذ." }
+                    isThinking = false
+                    if (settings.voiceAutoSpeakReply) {
+                        mainHandler.post { speak(replyText, "voice_reply") }
+                    } else {
+                        postReplyNotification(replyText)
+                        scheduleRestart(900L)
+                    }
+                    return@launch
+                }
+
                 val sessionId = activeVoiceSessionId ?: repo.createSession(
                     title = "محادثة صوتية مع يزن",
                     collectionFilterId = null,
@@ -457,6 +574,8 @@ class NikoVoiceService : Service() {
 
     override fun onDestroy() {
         destroyed = true
+        wakeAudioStop.set(true)
+        wakeAudioJob?.cancel()
         mainHandler.removeCallbacksAndMessages(null)
         cancelActiveSpeech()
         stopRecognizer()

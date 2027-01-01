@@ -322,6 +322,100 @@ fun NikoHubScreen(
             }
         }
 
+        // 0) Piaaz-beating Floating Orb Visual Phone Agent
+        OneUiSectionLabel("كرة يزن العائمة (الوكيل البصري فوق التطبيقات)", Icons.Rounded.Visibility)
+        OneUiCard(contentPadding = PaddingValues(16.dp), modifier = Modifier.fillMaxWidth()) {
+            var testGoal by remember { mutableStateOf("") }
+            Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                OneUiIconBadge(Icons.Rounded.SmartToy, tint = blue.tint, background = blue.background)
+                Spacer(Modifier.width(12.dp))
+                Column(modifier = Modifier.weight(1f)) {
+                    Text("الكرة العائمة التفاعلية (مثل بياز وأقوى)", style = MaterialTheme.typography.titleSmall)
+                    Text(
+                        if (a11yGranted && settings.floatingOrbEnabled) "نشطة ✓ — اضغط عليها من أي تطبيق وتكلّم مباشرة"
+                        else if (!a11yGranted) "يلزم تفعيل تسهيلات الاستخدام لتظهر فوق التطبيقات"
+                        else "مخفية حالياً — شغّل المفتاح لإظهارها",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = if (a11yGranted && settings.floatingOrbEnabled) green.tint else orange.tint
+                    )
+                }
+                Spacer(Modifier.width(8.dp))
+                OneUiSwitch(
+                    checked = settings.floatingOrbEnabled,
+                    onCheckedChange = { onSaveSettings(settings.copy(floatingOrbEnabled = it)) }
+                )
+            }
+            Spacer(Modifier.height(10.dp))
+            Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                Text("رؤية الشاشة بالتصوير الذكي (Vision)", style = MaterialTheme.typography.bodyMedium, modifier = Modifier.weight(1f))
+                OneUiSwitch(
+                    checked = settings.screenAgentVisionEnabled,
+                    onCheckedChange = { onSaveSettings(settings.copy(screenAgentVisionEnabled = it)) }
+                )
+            }
+            Spacer(Modifier.height(10.dp))
+            OneUiPillButton(
+                text = if (a11yGranted) "تحدّث مع يزن بالكرة العائمة الآن" else "تفعيل تسهيلات الاستخدام لإظهار الكرة",
+                leadingIcon = Icons.Rounded.GraphicEq,
+                accentColor = OneUiBlue,
+                onClick = {
+                    if (!a11yGranted) {
+                        runCatching { context.startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)) }
+                    } else {
+                        val hasMic = ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED
+                        if (!hasMic) {
+                            voicePermLauncher.launch(arrayOf(Manifest.permission.RECORD_AUDIO))
+                        } else {
+                            onSaveSettings(settings.copy(floatingOrbEnabled = true))
+                            if (!MindAccessibilityService.triggerOrbVoiceCommand()) {
+                                onToast("أعد تفعيل «تحكم وقارئ شاشة يزن» في تسهيلات الاستخدام")
+                            }
+                        }
+                    }
+                },
+                modifier = Modifier.fillMaxWidth()
+            )
+            if (a11yGranted) {
+                Spacer(Modifier.height(10.dp))
+                OutlinedTextField(
+                    value = testGoal,
+                    onValueChange = { testGoal = it },
+                    label = { Text("أو اكتب أمراً بصرياً لتنفيذه على الشاشة") },
+                    placeholder = { Text("مثال: افتح إنستغرام وقلّب 3 ريلز") },
+                    singleLine = true,
+                    shape = RoundedCornerShape(16.dp),
+                    modifier = Modifier.fillMaxWidth()
+                )
+                Spacer(Modifier.height(8.dp))
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    OneUiPillButton(
+                        text = "نفّذ الآن",
+                        filled = true,
+                        onClick = {
+                            if (testGoal.isNotBlank()) {
+                                MindAccessibilityService.triggerTextGoal(testGoal)
+                                testGoal = ""
+                            } else onToast("اكتب أمراً أولاً")
+                        },
+                        modifier = Modifier.weight(1f)
+                    )
+                    OneUiPillButton(
+                        text = "إيقاف",
+                        filled = false,
+                        accentColor = red.tint,
+                        onClick = { MindAccessibilityService.stopActiveOrbTask() },
+                        modifier = Modifier.weight(0.55f)
+                    )
+                }
+            }
+            Spacer(Modifier.height(6.dp))
+            Text(
+                "الكرة تسجّل صوتك مباشرة بـ AudioRecord (تفهم اللهجة اليمنية بدقة بدون عطل Google STT)، وترى الشاشة بالتصوير + شجرة العناصر، وتنفّذ الضغط والسحب والرسم الحر على أي تطبيق.",
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+        }
+
         // 1) 24/7 Always-On Voice Assistant
         OneUiSectionLabel("المساعد الصوتي 24 ساعة", Icons.Rounded.GraphicEq)
         OneUiCard(modifier = Modifier.fillMaxWidth()) {

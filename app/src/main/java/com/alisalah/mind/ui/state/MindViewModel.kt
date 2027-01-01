@@ -654,6 +654,9 @@ class MindViewModel(application: Application) : AndroidViewModel(application) {
         _settings.value = newState
         settingsStore.save(newState)
         _connectionTestStatus.value = null
+        if (prev.floatingOrbEnabled != newState.floatingOrbEnabled) {
+            com.alisalah.mind.data.agent.MindAccessibilityService.refreshOverlayFromSettings()
+        }
         if (prev.dailyBriefEnabled != newState.dailyBriefEnabled ||
             prev.dailyBriefHour != newState.dailyBriefHour ||
             prev.dailyBriefMinute != newState.dailyBriefMinute

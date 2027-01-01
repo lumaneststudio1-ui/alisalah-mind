@@ -48,10 +48,30 @@ object PrivacyGuard {
         "com.google.android.gm"
     )
 
+    private val SCREEN_AGENT_BLOCKED_TOKENS = listOf(
+        "bank", "banking", "wallet", "pay", "paypal", "kuraimi", "mfloos",
+        "floosak", "jawali", "onecash", "jeeb", "cash", "finance", "crypto",
+        "binance", "trustwallet", "metamask", "authenticator", "authy", "totp",
+        "bitwarden", "1password", "keepass", "lastpass", "dashlane",
+        "protonpass", "keychain", "biometric", "securitycenter",
+        "alipay", "venmo", "stripe", "revolut", "wise", "stc.pay", "stcpay",
+        "mada", "applepay", "samsungpay", "gpay"
+    )
+
     fun isBlockedPackage(packageName: String): Boolean {
         val lower = packageName.lowercase()
         if (lower == "com.alisalah.mind") return true
         return BLOCKED_PACKAGE_TOKENS.any { token -> lower.contains(token) }
+    }
+
+    /**
+     * Used by the visual screen agent: strictly blocks banks, wallets, crypto, and password managers,
+     * while still allowing normal apps, Android Settings, Play Store, and leaving «عقلي».
+     */
+    fun isBlockedScreenAgentPackage(packageName: String): Boolean {
+        val lower = packageName.lowercase()
+        if (lower.isBlank() || lower == "com.alisalah.mind") return false
+        return SCREEN_AGENT_BLOCKED_TOKENS.any { token -> lower.contains(token) }
     }
 
     fun containsSensitiveSecret(text: String): Boolean {
