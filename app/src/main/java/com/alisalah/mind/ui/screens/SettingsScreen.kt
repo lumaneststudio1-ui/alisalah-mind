@@ -509,7 +509,7 @@ fun SettingsScreen(
         }
 
         Text(
-            "عقلي v4.3.0 • One UI • com.alisalah.mind",
+            "عقلي v4.3.1 • One UI • com.alisalah.mind",
             style = MaterialTheme.typography.labelSmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
             modifier = Modifier

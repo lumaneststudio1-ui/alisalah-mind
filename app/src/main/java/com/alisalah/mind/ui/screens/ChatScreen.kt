@@ -494,7 +494,7 @@ fun ChatScreen(
                         onExecuteAction = onExecuteAction,
                         onCopy = {
                             val clean = if (msg.role == MessageRole.USER) msg.content
-                            else NikoActionParser.parse(msg.content).visibleText
+                            else RagPromptBuilder.stripSourceMarkers(NikoActionParser.parse(msg.content).visibleText)
                             clipboard.setText(AnnotatedString(clean))
                             onCopied("تم النسخ")
                         },
@@ -697,11 +697,14 @@ private fun ChatMessageRow(
 
     // AI Reply: full width directly on background — calm ChatGPT reading experience!
     val parsedReply = remember(message.content) { NikoActionParser.parse(message.content) }
+    val cleanDisplay = remember(parsedReply.visibleText) {
+        RagPromptBuilder.stripSourceMarkers(parsedReply.visibleText)
+    }
     val sources = remember(message.sourcesJson) { RagPromptBuilder.deserializeSources(message.sourcesJson) }
 
     Column(modifier = Modifier.fillMaxWidth()) {
         MarkdownRichText(
-            markdown = parsedReply.visibleText,
+            markdown = cleanDisplay,
             textColor = MaterialTheme.colorScheme.onBackground,
             linkColor = MaterialTheme.colorScheme.primary,
             onCitationClick = { num ->
@@ -814,7 +817,8 @@ private fun StreamingReplyRow(
         } else {
             val liveVisible = remember(text) {
                 val idx = text.indexOf("<<<ACTION")
-                if (idx >= 0) text.substring(0, idx).trim() else text
+                val cut = if (idx >= 0) text.substring(0, idx).trim() else text
+                RagPromptBuilder.stripSourceMarkers(cut)
             }
             MarkdownRichText(
                 markdown = liveVisible,

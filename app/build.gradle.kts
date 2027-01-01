@@ -12,8 +12,8 @@ android {
         applicationId = "com.alisalah.mind"
         minSdk = 24
         targetSdk = 36
-        versionCode = 10
-        versionName = "4.3.0"
+        versionCode = 11
+        versionName = "4.3.1"
 
         ndk {
             abiFilters += listOf("arm64-v8a")

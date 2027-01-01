@@ -117,10 +117,10 @@ object GeminiResponseParser {
      * Cleans Markdown, citations, action tags, and raw URLs so TTS sounds natural.
      */
     fun cleanTextForSpeech(rawText: String, maxChars: Int = 2500): String {
-        return rawText
+        val noMarkers = com.alisalah.mind.data.rag.RagPromptBuilder.stripSourceMarkers(rawText)
+        return noMarkers
             .replace(Regex("<niko_action>[\\s\\S]*?</niko_action>", RegexOption.IGNORE_CASE), "")
             .replace(Regex("```[\\s\\S]*?```"), " مقطع برمجي. ")
-            .replace(Regex("\\[مصدر\\s*\\d+]"), "")
             .replace(Regex("https?://\\S+"), "")
             .replace(Regex("[*_`#>|~]+"), " ")
             .replace(Regex("\\s+"), " ")

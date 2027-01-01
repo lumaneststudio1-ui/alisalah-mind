@@ -86,7 +86,7 @@ class GeminiResponseParserTest {
 
     @Test
     fun cleansMarkdownAndActionsForNaturalSpeech() {
-        val raw = "**أهلاً** بك [مصدر 1] https://example.com <niko_action>{\"type\":\"alarm\"}</niko_action> ```kotlin\nprintln()\n```"
+        val raw = "**أهلاً** بك [مصدر 1، مصدر 2] https://example.com <niko_action>{\"type\":\"alarm\"}</niko_action> ```kotlin\nprintln()\n```"
         val clean = GeminiResponseParser.cleanTextForSpeech(raw)
         assertEquals("أهلاً بك مقطع برمجي.", clean)
     }

@@ -29,4 +29,19 @@ class RagPromptBuilderTest {
         assertEquals(SourceType.FAQ, decoded[0].sourceType)
         assertEquals("ملاحظة مهمة", decoded[0].title)
     }
+
+    @Test
+    fun stripsSingleAndGroupedSourceMarkersCleanly() {
+        val raw = "أنا «يزن»، مساعدك الشخصي يا علي [مصدر 1، مصدر 2].\nوتفصيل إضافي [مصدر 3, 4] هنا [مصدر 5]."
+        val cleaned = RagPromptBuilder.stripSourceMarkers(raw)
+        assertEquals("أنا «يزن»، مساعدك الشخصي يا علي.\nوتفصيل إضافي هنا.", cleaned)
+    }
+
+    @Test
+    fun systemInstructionForbidsInlineSourceMarkers() {
+        val strict = RagPromptBuilder.buildSystemInstruction("يزن", strictMode = true, customInstructions = "")
+        val hybrid = RagPromptBuilder.buildSystemInstruction("يزن", strictMode = false, customInstructions = "")
+        assertTrue(strict.contains("لا تكتب"))
+        assertTrue(hybrid.contains("لا تكتب"))
+    }
 }

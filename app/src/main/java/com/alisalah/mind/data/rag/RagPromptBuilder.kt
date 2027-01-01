@@ -27,12 +27,12 @@ object RagPromptBuilder {
                 append("\n\nقواعد صارمة جداً (وضع معلوماتي فقط):\n")
                 append("1. أجب **حصرياً** من المصادر وملف الشخصية والإشعارات المرفقة أدناه.\n")
                 append("2. لا تخترع أو تخمّن أو تضف معلومات من خارج المصادر.\n")
-                append("3. اذكر رقم المصدر عند كل معلومة من قاعدة المعرفة بصيغة [مصدر 1] أو [مصدر 2].\n")
+                append("3. لا تكتب أرقام أو أقواس المصادر مثل [مصدر 1] أو [مصدر 2] داخل نص الرد أبداً؛ اكتب إجابة طبيعية وسلسة، فالتطبيق يعرض قائمة المصادر منفصلة أسفل الرسالة.\n")
                 append("4. إذا لم تجد الإجابة في المصادر المرفقة، قل بوضوح: «غير موجود في معلوماتك المحفوظة حالياً.» ولا تؤلف إجابة.\n")
             } else {
                 append("\n\nقواعد الوضع الهجين الذكي:\n")
-                append("1. اعتمد أولاً على المصادر المرفقة وملف المستخدم وأشخاصه وإشعاراته واستشهد بالمصادر بصيغة [مصدر 1].\n")
-                append("2. إن لم تكفِ المصادر، أكمل الإجابة من معرفتك العامة، ووضّح للمستخدم ما هو من بياناته وما هو من المعرفة العامة.\n")
+                append("1. اعتمد أولاً على المصادر المرفقة وملف المستخدم وأشخاصه وإشعاراته بشكل طبيعي، ولا تكتب أقواس المصادر مثل [مصدر 1] داخل نص الرد لأن التطبيق يعرضها منفصلة أسفل الرسالة.\n")
+                append("2. إن لم تكفِ المصادر، أكمل الإجابة من معرفتك العامة بسلاسة ووضوح.\n")
             }
             if (customInstructions.isNotBlank()) {
                 append("\nتعليمات إضافية من المستخدم:\n")
@@ -119,11 +119,26 @@ object RagPromptBuilder {
             append(if (sources.size == 1) "نتيجة مطابقة" else "نتائج مطابقة")
             append(" في معلوماتك:\n\n")
             sources.forEach { src ->
-                append("• [مصدر ${src.index}] ${src.title} (${src.sourceType.labelAr}):\n")
+                append("• ${src.title} (${src.sourceType.labelAr}):\n")
                 append("  ${src.snippet}\n\n")
             }
             append("اضغط على أي مصدر بالأسفل لفتح المعلومة كاملة.")
         }
+    }
+
+    private val SOURCE_MARKER_REGEX = Regex(
+        "\\s*\\[\\s*مصدر\\s*\\d+(?:\\s*[,،]\\s*(?:مصدر\\s*)?\\d+)*\\s*]"
+    )
+
+    /**
+     * Removes inline source citation brackets like [مصدر 1] or [مصدر 1، مصدر 2]
+     * so chat replies, copy output, and TTS stay clean and conversational.
+     */
+    fun stripSourceMarkers(text: String): String {
+        return text
+            .replace(SOURCE_MARKER_REGEX, "")
+            .replace(Regex(" +([.,،!؟:;])"), "$1")
+            .trim()
     }
 
     fun serializeSources(sources: List<CitedSource>): String {
