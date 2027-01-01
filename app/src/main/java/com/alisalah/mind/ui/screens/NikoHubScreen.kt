@@ -74,7 +74,11 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
 import com.alisalah.mind.data.agent.AppIntegrationHelper
+import com.alisalah.mind.data.agent.DeviceControlHelper
 import com.alisalah.mind.data.agent.MindAccessibilityService
+import androidx.compose.material.icons.rounded.Brightness6
+import androidx.compose.material.icons.rounded.DoNotDisturbOn
+import androidx.compose.material.icons.rounded.RecordVoiceOver
 import com.alisalah.mind.data.local.AppSettingsState
 import com.alisalah.mind.data.local.CapturedEventEntity
 import com.alisalah.mind.data.local.FileCatalogEntity
@@ -151,6 +155,9 @@ fun NikoHubScreen(
     val lifecycleOwner = LocalLifecycleOwner.current
     var notifGranted by remember { mutableStateOf(MindNotificationService.isPermissionGranted(context)) }
     var a11yGranted by remember { mutableStateOf(MindAccessibilityService.isEnabled(context)) }
+    var dndGranted by remember { mutableStateOf(DeviceControlHelper.hasDndAccess(context)) }
+    var writeSettingsGranted by remember { mutableStateOf(DeviceControlHelper.hasWriteSettings(context)) }
+    var answerCallsGranted by remember { mutableStateOf(DeviceControlHelper.hasAnswerCallsPermission(context)) }
     var showAddMcpDialog by remember { mutableStateOf(false) }
     var ignoringBattery by remember {
         mutableStateOf(
@@ -163,6 +170,9 @@ fun NikoHubScreen(
             if (event == Lifecycle.Event.ON_RESUME) {
                 notifGranted = MindNotificationService.isPermissionGranted(context)
                 a11yGranted = MindAccessibilityService.isEnabled(context)
+                dndGranted = DeviceControlHelper.hasDndAccess(context)
+                writeSettingsGranted = DeviceControlHelper.hasWriteSettings(context)
+                answerCallsGranted = DeviceControlHelper.hasAnswerCallsPermission(context)
                 ignoringBattery = context.getSystemService(PowerManager::class.java)
                     ?.isIgnoringBatteryOptimizations(context.packageName) == true
             }
@@ -198,6 +208,13 @@ fun NikoHubScreen(
     val calendarPermLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.RequestPermission()
     ) { ok -> if (ok) onSyncCalendar() else onToast("لم يُمنح إذن التقويم") }
+
+    val answerCallsPermLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.RequestPermission()
+    ) { ok ->
+        answerCallsGranted = ok
+        onToast(if (ok) "تم منح إذن الرد على المكالمات ✓" else "لم يُمنح إذن الرد على المكالمات")
+    }
 
     if (showCreatePerson || editingPerson != null) {
         val target = editingPerson
@@ -803,10 +820,10 @@ fun NikoHubScreen(
                 OneUiIconBadge(Icons.Rounded.Visibility, tint = teal.tint, background = teal.background, size = 38.dp, iconSize = 19.dp)
                 Spacer(Modifier.width(10.dp))
                 Column(modifier = Modifier.weight(1f)) {
-                    Text("قراءة الشاشة الحالية (Accessibility)", style = MaterialTheme.typography.titleSmall)
+                    Text("التحكم والتنقل وقراءة الشاشة (Accessibility)", style = MaterialTheme.typography.titleSmall)
                     Text(
-                        if (a11yGranted) "مفعّلة ✓ — يحجب التطبيقات البنكية وحقول السر تلقائياً"
-                        else "غير مفعّلة — فعّلها ليساعدك يزن بما يظهر على شاشتك",
+                        if (a11yGranted) "مفعّلة ✓ — رجوع، رئيسية، تمرير، كتابة وضغط (تحجب البنوك وكلمات السر)"
+                        else "غير مفعّلة — فعّلها ليتنقّل يزن ويتحكم بالهاتف عند طلبك",
                         style = MaterialTheme.typography.bodySmall,
                         color = if (a11yGranted) green.tint else orange.tint
                     )
@@ -814,13 +831,89 @@ fun NikoHubScreen(
             }
             Spacer(Modifier.height(8.dp))
             OneUiPillButton(
-                text = if (a11yGranted) "إدارة إذن قراءة الشاشة" else "تفعيل قراءة الشاشة",
+                text = if (a11yGranted) "إدارة إذن التحكم وقراءة الشاشة" else "تفعيل التحكم وقراءة الشاشة",
                 filled = !a11yGranted,
                 onClick = {
                     runCatching { context.startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)) }
                         .onFailure { onToast("افتح إعدادات إمكانية الوصول يدوياً") }
                 },
                 modifier = Modifier.fillMaxWidth()
+            )
+            Spacer(Modifier.height(12.dp))
+            OneUiSettingsDivider(startPadding = 0.dp)
+            Spacer(Modifier.height(10.dp))
+            Text("صلاحيات التحكم في الهاتف (مثل بياز)", style = MaterialTheme.typography.titleSmall)
+            Spacer(Modifier.height(6.dp))
+            ControlPermissionRow(
+                icon = Icons.Rounded.DoNotDisturbOn,
+                title = "وضع عدم الإزعاج والصامت (DND)",
+                granted = dndGranted,
+                tint = violet.tint,
+                bg = violet.background,
+                onClick = { DeviceControlHelper.openSystemSettings(context, "dnd") }
+            )
+            OneUiSettingsDivider(startPadding = 48.dp)
+            ControlPermissionRow(
+                icon = Icons.Rounded.Brightness6,
+                title = "تعديل إعدادات النظام (السطوع)",
+                granted = writeSettingsGranted,
+                tint = orange.tint,
+                bg = orange.background,
+                onClick = { DeviceControlHelper.openSystemSettings(context, "write_settings") }
+            )
+            OneUiSettingsDivider(startPadding = 48.dp)
+            ControlPermissionRow(
+                icon = Icons.Rounded.Call,
+                title = "الرد على المكالمات وإنهاؤها",
+                granted = answerCallsGranted,
+                tint = green.tint,
+                bg = green.background,
+                onClick = {
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && !answerCallsGranted) {
+                        answerCallsPermLauncher.launch(Manifest.permission.ANSWER_PHONE_CALLS)
+                    } else {
+                        onToast("إذن المكالمات مفعّل بالفعل ✓")
+                    }
+                }
+            )
+            OneUiSettingsDivider(startPadding = 48.dp)
+            ControlPermissionRow(
+                icon = Icons.Rounded.RecordVoiceOver,
+                title = "تعيين يزن كمساعد افتراضي للهاتف",
+                granted = false,
+                actionLabel = "فتح",
+                tint = blue.tint,
+                bg = blue.background,
+                onClick = {
+                    runCatching { context.startActivity(Intent(Settings.ACTION_VOICE_INPUT_SETTINGS)) }
+                        .onFailure {
+                            runCatching { context.startActivity(Intent(Settings.ACTION_MANAGE_DEFAULT_APPS_SETTINGS)) }
+                        }
+                }
+            )
+            Spacer(Modifier.height(8.dp))
+            Row(
+                modifier = Modifier.horizontalScroll(rememberScrollState()),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                OneUiChip("الكشاف تشغيل", selected = false) {
+                    DeviceControlHelper.setFlashlight(context, true).onSuccess { onToast(it) }.onFailure { onToast(it.message ?: "تعذر") }
+                }
+                OneUiChip("الكشاف إطفاء", selected = false) {
+                    DeviceControlHelper.setFlashlight(context, false).onSuccess { onToast(it) }.onFailure { onToast(it.message ?: "تعذر") }
+                }
+                OneUiChip("الواي فاي", selected = false) {
+                    DeviceControlHelper.openSystemSettings(context, "wifi")
+                }
+                OneUiChip("رجوع للخلف", selected = false) {
+                    MindAccessibilityService.performGlobalNavigation("back").onFailure { onToast(it.message ?: "فعّل تسهيلات الاستخدام") }
+                }
+            }
+            Text(
+                "كما يمكنك تحديد أي نص في أي تطبيق والضغط على «اسأل يزن» لإرساله مباشرة أو حفظه في المعرفة.",
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.padding(top = 6.dp)
             )
             Spacer(Modifier.height(12.dp))
             OneUiSettingsDivider(startPadding = 0.dp)
@@ -1046,5 +1139,34 @@ private fun SyncRow(
             Text(subtitle, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
         Text("مزامنة", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.primary, fontWeight = FontWeight.Bold)
+    }
+}
+
+@Composable
+private fun ControlPermissionRow(
+    icon: androidx.compose.ui.graphics.vector.ImageVector,
+    title: String,
+    granted: Boolean,
+    tint: Color,
+    bg: Color,
+    actionLabel: String? = null,
+    onClick: () -> Unit
+) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clickable(onClick = onClick)
+            .padding(vertical = 8.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        OneUiIconBadge(icon, tint = tint, background = bg, size = 34.dp, iconSize = 18.dp, corner = 12.dp)
+        Spacer(Modifier.width(10.dp))
+        Text(title, style = MaterialTheme.typography.bodyMedium, modifier = Modifier.weight(1f))
+        Text(
+            text = actionLabel ?: if (granted) "مفعّل ✓" else "تفعيل",
+            style = MaterialTheme.typography.labelLarge,
+            color = if (granted) Color(0xFF13A55A) else MaterialTheme.colorScheme.primary,
+            fontWeight = FontWeight.Bold
+        )
     }
 }

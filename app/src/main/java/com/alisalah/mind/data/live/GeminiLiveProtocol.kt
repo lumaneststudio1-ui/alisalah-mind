@@ -193,6 +193,99 @@ object GeminiLiveProtocol {
                     listOf("app_name")
                 )
             )
+            put(
+                decl(
+                    "navigate_phone",
+                    "Navigates Android globally: back, home, recents, notifications, quick_settings, lock_screen, screenshot, power_dialog.",
+                    JSONObject().put("action", JSONObject().put("type", "STRING").put("description", "back|home|recents|notifications|quick_settings|lock_screen|screenshot|power_dialog")),
+                    listOf("action")
+                )
+            )
+            put(
+                decl(
+                    "scroll_screen",
+                    "Scrolls the current screen down, up, left, or right.",
+                    JSONObject().put("direction", JSONObject().put("type", "STRING").put("description", "down|up|left|right")),
+                    listOf("direction")
+                )
+            )
+            put(
+                decl(
+                    "click_screen_element",
+                    "Clicks a visible button or element by its label.",
+                    JSONObject().put("label", JSONObject().put("type", "STRING").put("description", "Button text")),
+                    listOf("label")
+                )
+            )
+            put(
+                decl(
+                    "type_on_screen",
+                    "Types text into a non-password input field on screen.",
+                    JSONObject()
+                        .put("text", JSONObject().put("type", "STRING").put("description", "Text to type"))
+                        .put("field_hint", JSONObject().put("type", "STRING").put("description", "Optional field hint")),
+                    listOf("text")
+                )
+            )
+            put(
+                decl(
+                    "set_volume",
+                    "Adjusts volume for media, ring, alarm, notification, or call.",
+                    JSONObject()
+                        .put("stream", JSONObject().put("type", "STRING").put("description", "media|ring|alarm|notification|call"))
+                        .put("percent", JSONObject().put("type", "INTEGER").put("description", "0-100")),
+                    listOf("stream")
+                )
+            )
+            put(
+                decl(
+                    "set_sound_mode",
+                    "Changes ringer or Do Not Disturb mode.",
+                    JSONObject().put("mode", JSONObject().put("type", "STRING").put("description", "normal|vibrate|silent|dnd_on|dnd_off")),
+                    listOf("mode")
+                )
+            )
+            put(
+                decl(
+                    "set_brightness",
+                    "Changes screen brightness percentage or auto brightness.",
+                    JSONObject()
+                        .put("percent", JSONObject().put("type", "INTEGER").put("description", "1-100"))
+                        .put("auto", JSONObject().put("type", "BOOLEAN").put("description", "auto brightness"))
+                )
+            )
+            put(
+                decl(
+                    "set_flashlight",
+                    "Turns camera flashlight ON or OFF.",
+                    JSONObject().put("enabled", JSONObject().put("type", "BOOLEAN").put("description", "true=ON, false=OFF")),
+                    listOf("enabled")
+                )
+            )
+            put(
+                decl(
+                    "handle_incoming_call",
+                    "Answers or ends an incoming/active phone call.",
+                    JSONObject().put("action", JSONObject().put("type", "STRING").put("description", "answer|end")),
+                    listOf("action")
+                )
+            )
+            put(
+                decl(
+                    "open_system_settings",
+                    "Opens Android settings section (wifi, bluetooth, display, sound, battery, apps, location, accessibility, dnd, assistant, notifications).",
+                    JSONObject().put("section", JSONObject().put("type", "STRING").put("description", "Settings section")),
+                    listOf("section")
+                )
+            )
+            put(
+                decl(
+                    "open_url",
+                    "Opens an http or https URL in the browser.",
+                    JSONObject().put("url", JSONObject().put("type", "STRING").put("description", "URL")),
+                    listOf("url")
+                )
+            )
         }
     }
 

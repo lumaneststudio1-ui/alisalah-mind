@@ -1,6 +1,7 @@
 <resources>
     <string name="app_name">عقلي</string>
     <string name="share_to_mind">حفظ في عقلي</string>
-    <string name="accessibility_service_label">قارئ شاشة يزن</string>
-    <string name="accessibility_service_desc">يسمح لمساعد «يزن» بقراءة محتوى الشاشة الحالية أو الضغط على زر عند طلبك الصريح فقط، ويحجب تلقائياً التطبيقات البنكية وحقول كلمات السر.</string>
+    <string name="process_text_label">اسأل يزن</string>
+    <string name="accessibility_service_label">تحكم وقارئ شاشة يزن</string>
+    <string name="accessibility_service_desc">يسمح لمساعد «يزن» بالتنقل (رجوع، رئيسية، حديثة، إشعارات)، قراءة الشاشة، التمرير، الكتابة، والضغط عند طلبك الصريح فقط، ويحجب تلقائياً التطبيقات البنكية وحقول كلمات السر.</string>
 </resources>

@@ -115,13 +115,23 @@ import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 
+private data class ExternalLaunchRequest(
+    val id: Long,
+    val startLive: Boolean = false,
+    val askText: String? = null
+)
+
 class MainActivity : ComponentActivity() {
+
+    private var externalLaunch by mutableStateOf<ExternalLaunchRequest?>(null)
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge(
             statusBarStyle = SystemBarStyle.auto(android.graphics.Color.TRANSPARENT, android.graphics.Color.TRANSPARENT),
             navigationBarStyle = SystemBarStyle.auto(android.graphics.Color.TRANSPARENT, android.graphics.Color.TRANSPARENT)
         )
+        handleExternalIntent(intent)
         setContent {
             val vm: MindViewModel = viewModel()
             val settings by vm.settings.collectAsState()
@@ -134,15 +144,50 @@ class MainActivity : ComponentActivity() {
             }
             AliSalahMindTheme(themeMode = settings.themeMode) {
                 CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Rtl) {
-                    MindRootScaffold(vm = vm, isDark = dark)
+                    MindRootScaffold(
+                        vm = vm,
+                        isDark = dark,
+                        externalLaunch = externalLaunch,
+                        onExternalLaunchHandled = { externalLaunch = null }
+                    )
                 }
             }
         }
     }
+
+    override fun onNewIntent(intent: android.content.Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        handleExternalIntent(intent)
+    }
+
+    private fun handleExternalIntent(incoming: android.content.Intent?) {
+        if (incoming == null) return
+        val ask = incoming.getStringExtra(EXTRA_ASK_TEXT)?.trim()?.takeIf { it.isNotEmpty() }
+        val isAssist = incoming.action == android.content.Intent.ACTION_ASSIST ||
+            incoming.action == android.content.Intent.ACTION_VOICE_COMMAND
+        if (ask != null || isAssist) {
+            externalLaunch = ExternalLaunchRequest(
+                id = System.nanoTime(),
+                startLive = isAssist && ask == null,
+                askText = ask
+            )
+            incoming.removeExtra(EXTRA_ASK_TEXT)
+        }
+    }
+
+    companion object {
+        const val EXTRA_ASK_TEXT = "com.alisalah.mind.extra.ASK_TEXT"
+    }
 }
 
 @Composable
-private fun MindRootScaffold(vm: MindViewModel, isDark: Boolean) {
+private fun MindRootScaffold(
+    vm: MindViewModel,
+    isDark: Boolean,
+    externalLaunch: ExternalLaunchRequest? = null,
+    onExternalLaunchHandled: () -> Unit = {}
+) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val drawerState = rememberDrawerState(DrawerValue.Closed)
@@ -236,6 +281,19 @@ private fun MindRootScaffold(vm: MindViewModel, isDark: Boolean) {
         val hasPerm = ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED
         if (hasPerm) vm.startLiveCall()
         else liveMicPermLauncher.launch(Manifest.permission.RECORD_AUDIO)
+    }
+
+    LaunchedEffect(externalLaunch?.id) {
+        val req = externalLaunch ?: return@LaunchedEffect
+        vm.selectTab(MainTab.CHAT)
+        when {
+            !req.askText.isNullOrBlank() -> vm.sendChatMessage(req.askText)
+            req.startLive -> {
+                if (settings.geminiApiKey.isNotBlank()) startLiveCallWithPerm()
+                else vm.showToast("أضف مفتاح Gemini API لتشغيل المكالمة الحيّة")
+            }
+        }
+        onExternalLaunchHandled()
     }
 
     LaunchedEffect(toastMessage) {

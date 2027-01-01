@@ -182,9 +182,14 @@ object AppIntegrationHelper {
         val match = DIRECT_OPEN_REGEX.matchEntire(trimmed) ?: return null
         val candidate = match.groupValues[1].trim()
         if (candidate.length < 2) return null
-        // Skip generic pronouns/file references so normal chat/file commands aren't intercepted
+        // Skip generic pronouns/file/control/settings references so normal chat/control commands aren't intercepted
         val norm = ArabicTextNormalizer.normalize(candidate)
-        if (norm in setOf("الكاميرا", "الملف", "الصوره", "الرابط", "الموقع", "ملف", "صوره", "المحادثه", "الاعدادات")) {
+        if (norm in setOf(
+                "الكاميرا", "الملف", "الصوره", "الرابط", "الموقع", "ملف", "صوره",
+                "المحادثه", "الاعدادات", "الكشاف", "الفلاش", "الاشعارات", "الشاشه",
+                "عدم الازعاج", "الصامت", "الاهتزاز", "الواي فاي", "البلوتوث", "السطوع", "الصوت"
+            ) || norm.startsWith("اعدادات ")
+        ) {
             return null
         }
         return candidate

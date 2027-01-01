@@ -12,6 +12,7 @@ import com.alisalah.mind.data.ai.InlineAttachment
 import com.alisalah.mind.data.agent.AgentToolExecutor
 import com.alisalah.mind.data.agent.AgentToolRegistry
 import com.alisalah.mind.data.agent.AppIntegrationHelper
+import com.alisalah.mind.data.agent.DeviceControlHelper
 import com.alisalah.mind.data.agent.MindAccessibilityService
 import com.alisalah.mind.data.local.ProviderType
 import com.alisalah.mind.data.mcp.McpJsonCodec
@@ -961,8 +962,29 @@ class MindRepository(
             )
         }
 
-        // 0) Instant zero-latency direct app launch command ("افتح تطبيق antigam", "افتح محاسبي")
+        // 0) Instant zero-latency direct device control/navigation & app launch commands
         if (attachments.isEmpty()) {
+            val directControl = DeviceControlHelper.extractDirectDeviceAction(cleanQuestion)
+            if (directControl != null) {
+                val ctrlRes = withContext(Dispatchers.Main) {
+                    DeviceControlHelper.executeDirectAction(context, directControl)
+                }
+                val replyMsg = ctrlRes.getOrElse { it.message ?: "تعذر تنفيذ الأمر." }
+                dao.insertMessage(
+                    ChatMessageEntity(
+                        sessionId = sessionId,
+                        role = MessageRole.ASSISTANT,
+                        content = replyMsg,
+                        sourcesJson = "[]",
+                        providerUsed = "أداة التحكم المباشر",
+                        modelUsed = "device_control",
+                        isOfflineFallback = false,
+                        createdAt = System.currentTimeMillis()
+                    )
+                )
+                return@withContext
+            }
+
             val directApp = AppIntegrationHelper.extractDirectOpenAppQuery(cleanQuestion)
             if (directApp != null) {
                 val launchRes = withContext(Dispatchers.Main) {
@@ -1131,7 +1153,8 @@ class MindRepository(
             "\n\nأنت الآن في وضع الوكيل الذاتي المتقدم (Autonomous Agent) ولديك أدوات حقيقية على الهاتف:\n" +
                 "- عند طلب المستخدم فتح أي تطبيق (مثل: محاسبي AI، معرضي، مشغّلي، وِرد، AntiGem، واتساب...) استدعِ أداة open_app فوراً باسم التطبيق — لا تطبع أبداً JSON داخل النص، ولا تقل إنك لا تستطيع فتح التطبيقات قبل استدعاء open_app!\n" +
                 "- عند مشاركة المستخدم معلومة شخصية جديدة أو تصحيح، استدعِ save_memory تلقائياً فوراً دون أن تنتظر منه الطلب.\n" +
-                "- يمكنك البحث في ذاكرتك (search_memory)، فهرس ملفات الهاتف وقراءتها (search_phone_files / read_phone_file)، فحص حالة الجهاز والإشعارات وجهات الاتصال، قراءة الشاشة الحالية (read_current_screen إن كانت مفعّلة)، واستدعاء أدوات MCP المتاحة.\n" +
+                "- يمكنك البحث في ذاكرتك (search_memory)، فهرس ملفات الهاتف وقراءتها (search_phone_files / read_phone_file)، فحص حالة الجهاز والإشعارات وجهات الاتصال، واستدعاء أدوات MCP المتاحة.\n" +
+                "- لديك أدوات تحكم وتنقل كاملة في الهاتف: التنقل (navigate_phone: back/home/recents/notifications/quick_settings/lock_screen/screenshot)، التمرير (scroll_screen)، قراءة الشاشة والضغط والضغط المطوّل والكتابة (read_current_screen / click_screen_element / long_click_screen_element / type_on_screen)، الصوت ووضع عدم الإزعاج (set_volume / set_sound_mode)، السطوع (set_brightness)، الكشاف (set_flashlight)، الرد/إنهاء المكالمات (handle_incoming_call)، فتح إعدادات النظام (open_system_settings)، فتح الروابط والمشاركة (open_url / share_text). استدعِها فوراً عند الطلب ولا تقل إنك لا تستطيع!\n" +
                 "- عند حاجة المستخدم لإرسال واتساب أو SMS أو اتصال أو منبه أو موعد، استدعِ prepare_phone_action لتظهر له بطاقة تأكيد."
         } else ""
         val userPrompt = RagPromptBuilder.buildUserPrompt(

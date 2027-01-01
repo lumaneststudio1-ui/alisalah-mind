@@ -140,12 +140,12 @@ object AgentToolRegistry {
             )
         )
 
-        // 6) Accessibility / Screen Reader tools (Phase 2)
+        // 6) Accessibility / Screen Reader & Navigation tools (Piaaz-style)
         if (accessibilityEnabled) {
             arr.put(
                 fn(
                     name = "read_current_screen",
-                    description = "Reads visible non-sensitive text and clickable buttons from the currently open Android app screen. Banking apps and password fields are automatically blocked.",
+                    description = "Reads visible non-sensitive text, input fields, and clickable buttons from the currently open Android app screen. Banking apps and password fields are automatically blocked.",
                     props = JSONObject(),
                     required = emptyList()
                 )
@@ -158,7 +158,164 @@ object AgentToolRegistry {
                     required = listOf("label")
                 )
             )
+            arr.put(
+                fn(
+                    name = "long_click_screen_element",
+                    description = "Performs a long-press on a visible item on the current screen by its label.",
+                    props = JSONObject().put("label", strProp("Visible label or content description")),
+                    required = listOf("label")
+                )
+            )
+            arr.put(
+                fn(
+                    name = "type_on_screen",
+                    description = "Types text into the focused or labeled editable field on the current screen (strictly blocked on password fields and banking apps).",
+                    props = JSONObject()
+                        .put("text", strProp("Text to type"))
+                        .put("field_hint", strProp("Optional field hint or label")),
+                    required = listOf("text")
+                )
+            )
+            arr.put(
+                fn(
+                    name = "scroll_screen",
+                    description = "Scrolls or swipes the current screen in a given direction.",
+                    props = JSONObject().put(
+                        "direction",
+                        JSONObject()
+                            .put("type", "string")
+                            .put("enum", JSONArray(listOf("down", "up", "left", "right")))
+                            .put("description", "Scroll direction")
+                    ),
+                    required = listOf("direction")
+                )
+            )
+            arr.put(
+                fn(
+                    name = "navigate_phone",
+                    description = "Executes Android global navigation actions (back, home, recents, notifications, quick_settings, lock_screen, screenshot, power_dialog).",
+                    props = JSONObject().put(
+                        "action",
+                        JSONObject()
+                            .put("type", "string")
+                            .put(
+                                "enum",
+                                JSONArray(
+                                    listOf(
+                                        "back", "home", "recents", "notifications",
+                                        "quick_settings", "lock_screen", "screenshot", "power_dialog"
+                                    )
+                                )
+                            )
+                            .put("description", "Global Android navigation action")
+                    ),
+                    required = listOf("action")
+                )
+            )
         }
+
+        // 6b) System Device Controls (volume, sound/DND, brightness, flashlight, calls, settings, links)
+        arr.put(
+            fn(
+                name = "set_volume",
+                description = "Sets or adjusts Android volume for media, ring, alarm, notification, or call stream.",
+                props = JSONObject()
+                    .put(
+                        "stream",
+                        JSONObject()
+                            .put("type", "string")
+                            .put("enum", JSONArray(listOf("media", "ring", "alarm", "notification", "call")))
+                            .put("description", "Audio stream")
+                    )
+                    .put("percent", intProp("Target volume percentage 0-100"))
+                    .put("delta", intProp("Optional relative step change, e.g. +2 or -2")),
+                required = listOf("stream")
+            )
+        )
+        arr.put(
+            fn(
+                name = "set_sound_mode",
+                description = "Switches phone ringer or Do Not Disturb mode (normal, vibrate, silent, dnd_on, dnd_off).",
+                props = JSONObject().put(
+                    "mode",
+                    JSONObject()
+                        .put("type", "string")
+                        .put("enum", JSONArray(listOf("normal", "vibrate", "silent", "dnd_on", "dnd_off")))
+                        .put("description", "Sound or DND mode")
+                ),
+                required = listOf("mode")
+            )
+        )
+        arr.put(
+            fn(
+                name = "set_brightness",
+                description = "Adjusts screen brightness percentage (1-100) or enables automatic brightness (never alters auto-rotation).",
+                props = JSONObject()
+                    .put("percent", intProp("Brightness 1-100"))
+                    .put("auto", JSONObject().put("type", "boolean").put("description", "Enable automatic brightness")),
+                required = emptyList()
+            )
+        )
+        arr.put(
+            fn(
+                name = "set_flashlight",
+                description = "Turns the phone camera flashlight/torch ON or OFF.",
+                props = JSONObject().put("enabled", JSONObject().put("type", "boolean").put("description", "true=ON, false=OFF")),
+                required = listOf("enabled")
+            )
+        )
+        arr.put(
+            fn(
+                name = "handle_incoming_call",
+                description = "Answers or ends an active/ringing phone call when explicitly asked by the user.",
+                props = JSONObject().put(
+                    "action",
+                    JSONObject()
+                        .put("type", "string")
+                        .put("enum", JSONArray(listOf("answer", "end")))
+                        .put("description", "answer or end")
+                ),
+                required = listOf("action")
+            )
+        )
+        arr.put(
+            fn(
+                name = "open_system_settings",
+                description = "Opens a specific Android system settings screen (wifi, bluetooth, display, sound, battery, apps, location, accessibility, dnd, assistant, notifications, general).",
+                props = JSONObject().put(
+                    "section",
+                    JSONObject()
+                        .put("type", "string")
+                        .put(
+                            "enum",
+                            JSONArray(
+                                listOf(
+                                    "wifi", "bluetooth", "display", "sound", "battery", "apps",
+                                    "location", "accessibility", "dnd", "assistant", "notifications", "general"
+                                )
+                            )
+                        )
+                        .put("description", "Settings screen to open")
+                ),
+                required = listOf("section")
+            )
+        )
+        arr.put(
+            fn(
+                name = "open_url",
+                description = "Opens a public http/https link in the phone browser.",
+                props = JSONObject().put("url", strProp("Full http or https URL")),
+                required = listOf("url")
+            )
+        )
+        arr.put(
+            fn(
+                name = "share_text",
+                description = "Opens the Android share sheet with the provided text.",
+                props = JSONObject().put("text", strProp("Text to share")),
+                required = listOf("text")
+            )
+        )
 
         // 7) Safe allowlisted Read-Only Shell/Root tool
         if (settings.rootEnabled && settings.agentShellEnabled) {
@@ -208,6 +365,18 @@ object AgentToolRegistry {
             "prepare_phone_action" -> "✅ يجهّز بطاقة تأكيد الإجراء..."
             "read_current_screen" -> "👁️ يقرأ الشاشة الحالية..."
             "click_screen_element" -> "👆 يضغط على عنصر في الشاشة..."
+            "long_click_screen_element" -> "👇 يضغط مطوّلاً على عنصر..."
+            "type_on_screen" -> "⌨️ يكتب في الشاشة..."
+            "scroll_screen" -> "↕️ يمرّر الشاشة..."
+            "navigate_phone" -> "🧭 يتنقّل في الهاتف..."
+            "set_volume" -> "🔊 يضبط مستوى الصوت..."
+            "set_sound_mode" -> "🔕 يغيّر وضع الصوت..."
+            "set_brightness" -> "☀️ يضبط السطوع..."
+            "set_flashlight" -> "🔦 يتحكم بالكشاف..."
+            "handle_incoming_call" -> "📞 يتحكم بالمكالمة..."
+            "open_system_settings" -> "⚙️ يفتح إعدادات النظام..."
+            "open_url" -> "🔗 يفتح الرابط..."
+            "share_text" -> "📤 يفتح قائمة المشاركة..."
             "run_readonly_shell" -> "⌨️ ينفّذ أمر فحص آمن..."
             else -> {
                 val mcp = mcpTools.firstOrNull { it.geminiName == toolName }

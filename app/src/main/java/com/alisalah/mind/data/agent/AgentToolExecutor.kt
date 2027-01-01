@@ -193,6 +193,106 @@ class AgentToolExecutor(
                 )
             }
 
+            "long_click_screen_element" -> {
+                val label = args.optString("label", "").trim()
+                MindAccessibilityService.longClickByLabel(label).fold(
+                    onSuccess = { ToolExecutionResult(it) },
+                    onFailure = { ToolExecutionResult("تعذر الضغط المطوّل: ${it.message}") }
+                )
+            }
+
+            "type_on_screen" -> {
+                val text = args.optString("text", "")
+                val hint = args.optString("field_hint", "").ifBlank { null }
+                MindAccessibilityService.typeText(text, hint).fold(
+                    onSuccess = { ToolExecutionResult(it) },
+                    onFailure = { ToolExecutionResult("تعذرت الكتابة: ${it.message}") }
+                )
+            }
+
+            "scroll_screen" -> {
+                val dir = args.optString("direction", "down")
+                MindAccessibilityService.scrollScreen(dir).fold(
+                    onSuccess = { ToolExecutionResult(it) },
+                    onFailure = { ToolExecutionResult("تعذر التمرير: ${it.message}") }
+                )
+            }
+
+            "navigate_phone" -> {
+                val action = args.optString("action", "")
+                MindAccessibilityService.performGlobalNavigation(action).fold(
+                    onSuccess = { ToolExecutionResult(it) },
+                    onFailure = { ToolExecutionResult("تعذر التنقّل: ${it.message}") }
+                )
+            }
+
+            "set_volume" -> {
+                val stream = args.optString("stream", "media")
+                val pct = if (args.has("percent") && !args.isNull("percent")) args.optInt("percent") else null
+                val delta = if (args.has("delta") && !args.isNull("delta")) args.optInt("delta") else null
+                DeviceControlHelper.setVolume(context, stream, pct, delta).fold(
+                    onSuccess = { ToolExecutionResult(it) },
+                    onFailure = { ToolExecutionResult("تعذر ضبط الصوت: ${it.message}") }
+                )
+            }
+
+            "set_sound_mode" -> {
+                val mode = args.optString("mode", "normal")
+                DeviceControlHelper.setSoundMode(context, mode).fold(
+                    onSuccess = { ToolExecutionResult(it) },
+                    onFailure = { ToolExecutionResult("تعذر تغيير وضع الصوت: ${it.message}") }
+                )
+            }
+
+            "set_brightness" -> {
+                val pct = if (args.has("percent") && !args.isNull("percent")) args.optInt("percent") else null
+                val auto = if (args.has("auto") && !args.isNull("auto")) args.optBoolean("auto") else null
+                DeviceControlHelper.setBrightness(context, pct, auto).fold(
+                    onSuccess = { ToolExecutionResult(it) },
+                    onFailure = { ToolExecutionResult("تعذر ضبط السطوع: ${it.message}") }
+                )
+            }
+
+            "set_flashlight" -> {
+                val enabled = args.optBoolean("enabled", false)
+                DeviceControlHelper.setFlashlight(context, enabled).fold(
+                    onSuccess = { ToolExecutionResult(it) },
+                    onFailure = { ToolExecutionResult("تعذر التحكم بالكشاف: ${it.message}") }
+                )
+            }
+
+            "handle_incoming_call" -> {
+                val action = args.optString("action", "")
+                DeviceControlHelper.handleIncomingCall(context, action).fold(
+                    onSuccess = { ToolExecutionResult(it) },
+                    onFailure = { ToolExecutionResult("تعذر تنفيذ إجراء المكالمة: ${it.message}") }
+                )
+            }
+
+            "open_system_settings" -> {
+                val section = args.optString("section", "general")
+                DeviceControlHelper.openSystemSettings(context, section).fold(
+                    onSuccess = { ToolExecutionResult(it) },
+                    onFailure = { ToolExecutionResult("تعذر فتح الإعدادات: ${it.message}") }
+                )
+            }
+
+            "open_url" -> {
+                val url = args.optString("url", "")
+                DeviceControlHelper.openUrl(context, url).fold(
+                    onSuccess = { ToolExecutionResult(it) },
+                    onFailure = { ToolExecutionResult("تعذر فتح الرابط: ${it.message}") }
+                )
+            }
+
+            "share_text" -> {
+                val text = args.optString("text", "")
+                DeviceControlHelper.shareText(context, text).fold(
+                    onSuccess = { ToolExecutionResult(it) },
+                    onFailure = { ToolExecutionResult("تعذر فتح المشاركة: ${it.message}") }
+                )
+            }
+
             "run_readonly_shell" -> {
                 if (!settings.rootEnabled || !settings.agentShellEnabled) {
                     return ToolExecutionResult("أداة أوامر النظام معطّلة من الإعدادات.")

@@ -1,7 +1,11 @@
 package com.alisalah.mind
 
 import com.alisalah.mind.data.agent.AgentToolRegistry
+import com.alisalah.mind.data.agent.AppIntegrationHelper
+import com.alisalah.mind.data.agent.DeviceControlHelper
+import com.alisalah.mind.data.agent.DirectDeviceAction
 import com.alisalah.mind.data.agent.ShellCommandGuard
+import com.alisalah.mind.data.live.GeminiLiveProtocol
 import com.alisalah.mind.data.local.AppSettingsState
 import com.alisalah.mind.data.mcp.McpClient
 import com.alisalah.mind.data.mcp.McpJsonCodec
@@ -106,5 +110,46 @@ class AgentToolsAndMcpTest {
         assertTrue("google_search" !in strictNames)
         assertTrue("fetch_web_page" !in strictNames)
         assertTrue("read_current_screen" !in strictNames)
+        assertTrue("navigate_phone" !in strictNames)
+        assertTrue("set_flashlight" in strictNames)
+        assertTrue("set_sound_mode" in strictNames)
+        assertTrue("open_system_settings" in strictNames)
+
+        assertTrue("navigate_phone" in names)
+        assertTrue("scroll_screen" in names)
+        assertTrue("type_on_screen" in names)
+        assertTrue("long_click_screen_element" in names)
+    }
+
+    @Test
+    fun deviceControlParserRecognizesNavigationAndControlsWithoutHijackingAppLaunch() {
+        assertEquals(DirectDeviceAction.Navigate("back"), DeviceControlHelper.extractDirectDeviceAction("ارجع للخلف"))
+        assertEquals(DirectDeviceAction.Navigate("home"), DeviceControlHelper.extractDirectDeviceAction("الشاشة الرئيسية"))
+        assertEquals(DirectDeviceAction.Navigate("screenshot"), DeviceControlHelper.extractDirectDeviceAction("خذ لقطة شاشة"))
+        assertEquals(DirectDeviceAction.Scroll("down"), DeviceControlHelper.extractDirectDeviceAction("انزل لتحت"))
+        assertEquals(DirectDeviceAction.Flashlight(true), DeviceControlHelper.extractDirectDeviceAction("شغّل الكشاف"))
+        assertEquals(DirectDeviceAction.Flashlight(false), DeviceControlHelper.extractDirectDeviceAction("طفّي الكشاف"))
+        assertEquals(DirectDeviceAction.SoundMode("dnd_on"), DeviceControlHelper.extractDirectDeviceAction("فعّل عدم الإزعاج"))
+        assertEquals(DirectDeviceAction.SoundMode("silent"), DeviceControlHelper.extractDirectDeviceAction("وضع الصامت"))
+        assertEquals(DirectDeviceAction.OpenSettings("wifi"), DeviceControlHelper.extractDirectDeviceAction("افتح إعدادات الواي فاي"))
+        assertEquals(DirectDeviceAction.VolumeAdjust("media", percent = 80), DeviceControlHelper.extractDirectDeviceAction("ارفع الصوت 80%"))
+        assertEquals(DirectDeviceAction.IncomingCall("answer"), DeviceControlHelper.extractDirectDeviceAction("رد على المكالمة"))
+
+        // Questions should never trigger direct device actions
+        assertEquals(null, DeviceControlHelper.extractDirectDeviceAction("كيف افتح اعدادات الواي فاي؟"))
+        // App launch regex must not hijack control phrases
+        assertEquals(null, AppIntegrationHelper.extractDirectOpenAppQuery("شغّل الكشاف"))
+        assertEquals(null, AppIntegrationHelper.extractDirectOpenAppQuery("افتح إعدادات الواي فاي"))
+
+        // Live call declarations must include new NON_BLOCKING control tools
+        val liveTools = GeminiLiveProtocol.buildLiveToolDeclarations()
+        val liveNames = (0 until liveTools.length()).map { liveTools.getJSONObject(it).getString("name") }.toSet()
+        assertTrue("navigate_phone" in liveNames)
+        assertTrue("scroll_screen" in liveNames)
+        assertTrue("type_on_screen" in liveNames)
+        assertTrue("set_flashlight" in liveNames)
+        assertTrue("set_sound_mode" in liveNames)
+        assertTrue("set_brightness" in liveNames)
+        assertTrue("handle_incoming_call" in liveNames)
     }
 }

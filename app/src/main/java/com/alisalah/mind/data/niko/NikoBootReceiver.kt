@@ -13,9 +13,20 @@ import com.alisalah.mind.data.local.AppSettingsStore
 
 class NikoBootReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent?) {
-        if (intent?.action != Intent.ACTION_BOOT_COMPLETED) return
-        val settings = AppSettingsStore(context).load()
+        val action = intent?.action ?: return
+        if (action !in setOf(
+                Intent.ACTION_BOOT_COMPLETED,
+                Intent.ACTION_MY_PACKAGE_REPLACED,
+                Intent.ACTION_TIME_CHANGED,
+                Intent.ACTION_TIMEZONE_CHANGED
+            )
+        ) return
+
+        // Always keep Daily Brief alarm in sync after reboot, update, or clock/timezone change
         com.alisalah.mind.data.agent.DailyBriefScheduler.scheduleIfEnabled(context)
+
+        if (action != Intent.ACTION_BOOT_COMPLETED) return
+        val settings = AppSettingsStore(context).load()
         if (!settings.alwaysOnVoiceEnabled || !settings.voiceStartOnBoot) return
 
         // On Android 15+, background microphone FGS start from boot may be blocked by OS policy;
