@@ -25,7 +25,7 @@ class NikoBootReceiver : BroadcastReceiver() {
             val nm = context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
                 nm.createNotificationChannel(
-                    NotificationChannel("niko_boot", "تشغيل نيكو", NotificationManager.IMPORTANCE_DEFAULT)
+                    NotificationChannel("niko_boot", "تشغيل يزن", NotificationManager.IMPORTANCE_DEFAULT)
                 )
             }
             val open = PendingIntent.getActivity(
@@ -36,7 +36,7 @@ class NikoBootReceiver : BroadcastReceiver() {
             )
             val n = NotificationCompat.Builder(context, "niko_boot")
                 .setSmallIcon(android.R.drawable.ic_btn_speak_now)
-                .setContentTitle("تشغيل نيكو الصوتي")
+                .setContentTitle("تشغيل يزن الصوتي")
                 .setContentText("اضغط لتفعيل وضع الاستماع 24 ساعة بعد إعادة التشغيل")
                 .setContentIntent(open)
                 .setAutoCancel(true)

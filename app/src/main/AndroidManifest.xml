@@ -87,7 +87,7 @@
         <service
             android:name=".data.niko.MindNotificationService"
             android:exported="true"
-            android:label="قارئ إشعارات نيكو"
+            android:label="قارئ إشعارات يزن"
             android:permission="android.permission.BIND_NOTIFICATION_LISTENER_SERVICE">
             <intent-filter>
                 <action android:name="android.service.notification.NotificationListenerService" />
@@ -103,7 +103,7 @@
             android:name=".data.niko.NikoTileService"
             android:exported="true"
             android:icon="@android:drawable/ic_btn_speak_now"
-            android:label="نيكو الصوتي"
+            android:label="يزن الصوتي"
             android:permission="android.permission.BIND_QUICK_SETTINGS_TILE">
             <intent-filter>
                 <action android:name="android.service.quicksettings.action.QS_TILE" />

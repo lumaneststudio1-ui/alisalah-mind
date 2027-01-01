@@ -55,11 +55,11 @@ class NikoVoiceService : Service() {
     override fun onCreate() {
         super.onCreate()
         createChannels()
-        startForegroundSafe(statusText = "نيكو يستمع الآن — قل «يا نيكو»")
+        startForegroundSafe(statusText = "يزن يستمع الآن — قل «يا يزن»")
         acquireWakeLock()
         initTts()
         _isRunning.value = true
-        _statusText.value = "جاهز ويستمع لك (قل: يا نيكو)"
+        _statusText.value = "جاهز ويستمع لك (قل: يا يزن)"
         mainHandler.postDelayed({ startListeningCycle() }, 400L)
     }
 
@@ -76,8 +76,8 @@ class NikoVoiceService : Service() {
                     _statusText.value = "موقوف مؤقتاً"
                     updateNotification("موقوف مؤقتاً — اضغط للاستئناف")
                 } else {
-                    _statusText.value = "جاهز ويستمع لك (قل: يا نيكو)"
-                    updateNotification("نيكو يستمع الآن — قل «يا نيكو»")
+                    _statusText.value = "جاهز ويستمع لك (قل: يا يزن)"
+                    updateNotification("يزن يستمع الآن — قل «يا يزن»")
                     startListeningCycle()
                 }
             }
@@ -122,8 +122,8 @@ class NikoVoiceService : Service() {
                 updateNotification("أسمع سؤالك الآن...")
             } else {
                 awaitingCommandAfterWake = false
-                _statusText.value = "جاهز ويستمع لك (قل: يا نيكو)"
-                updateNotification("نيكو يستمع الآن — قل «يا نيكو»")
+                _statusText.value = "جاهز ويستمع لك (قل: يا يزن)"
+                updateNotification("يزن يستمع الآن — قل «يا يزن»")
             }
             scheduleRestart(350L)
         }
@@ -209,7 +209,7 @@ class NikoVoiceService : Service() {
                 SpeechRecognizer.ERROR_NO_MATCH, SpeechRecognizer.ERROR_SPEECH_TIMEOUT -> 700L
                 SpeechRecognizer.ERROR_NETWORK, SpeechRecognizer.ERROR_NETWORK_TIMEOUT -> 4000L
                 SpeechRecognizer.ERROR_INSUFFICIENT_PERMISSIONS -> {
-                    _statusText.value = "امنح إذن الميكروفون لتشغيل نيكو الصوتي"
+                    _statusText.value = "امنح إذن الميكروفون لتشغيل يزن الصوتي"
                     updateNotification("ينقص إذن الميكروفون")
                     stopSelf()
                     return
@@ -218,8 +218,8 @@ class NikoVoiceService : Service() {
             }
             if (awaitingCommandAfterWake && error == SpeechRecognizer.ERROR_NO_MATCH) {
                 awaitingCommandAfterWake = false
-                _statusText.value = "جاهز ويستمع لك (قل: يا نيكو)"
-                updateNotification("نيكو يستمع الآن — قل «يا نيكو»")
+                _statusText.value = "جاهز ويستمع لك (قل: يا يزن)"
+                updateNotification("يزن يستمع الآن — قل «يا يزن»")
             }
             scheduleRestart(backoff)
         }
@@ -268,7 +268,7 @@ class NikoVoiceService : Service() {
             val dao = app.database.mindDao()
             try {
                 val sessionId = activeVoiceSessionId ?: repo.createSession(
-                    title = "محادثة صوتية مع نيكو",
+                    title = "محادثة صوتية مع يزن",
                     collectionFilterId = null,
                     strictMode = false
                 ).also { activeVoiceSessionId = it }
@@ -316,7 +316,7 @@ class NikoVoiceService : Service() {
         )
         val n = NotificationCompat.Builder(this, CHANNEL_ALERTS)
             .setSmallIcon(android.R.drawable.ic_btn_speak_now)
-            .setContentTitle("رد نيكو")
+            .setContentTitle("رد يزن")
             .setContentText(text.take(120))
             .setStyle(NotificationCompat.BigTextStyle().bigText(text.take(600)))
             .setContentIntent(openIntent)
@@ -356,10 +356,10 @@ class NikoVoiceService : Service() {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
             val nm = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
             nm.createNotificationChannel(
-                NotificationChannel(CHANNEL_SERVICE, "مساعد نيكو الصوتي 24 ساعة", NotificationManager.IMPORTANCE_LOW)
+                NotificationChannel(CHANNEL_SERVICE, "مساعد يزن الصوتي 24 ساعة", NotificationManager.IMPORTANCE_LOW)
             )
             nm.createNotificationChannel(
-                NotificationChannel(CHANNEL_ALERTS, "ردود وإجراءات نيكو", NotificationManager.IMPORTANCE_DEFAULT)
+                NotificationChannel(CHANNEL_ALERTS, "ردود وإجراءات يزن", NotificationManager.IMPORTANCE_DEFAULT)
             )
         }
     }
@@ -386,7 +386,7 @@ class NikoVoiceService : Service() {
 
         return NotificationCompat.Builder(this, CHANNEL_SERVICE)
             .setSmallIcon(android.R.drawable.ic_btn_speak_now)
-            .setContentTitle("نيكو الصوتي نشط")
+            .setContentTitle("يزن الصوتي نشط")
             .setContentText(status)
             .setOngoing(true)
             .setContentIntent(openIntent)

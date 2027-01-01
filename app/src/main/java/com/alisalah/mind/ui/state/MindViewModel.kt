@@ -603,7 +603,7 @@ class MindViewModel(application: Application) : AndroidViewModel(application) {
         updateSettings(updated)
         if (enabled) {
             runCatching { NikoVoiceService.start(app) }
-                .onSuccess { showToast("تم تشغيل نيكو الصوتي 24 ساعة ✓") }
+                .onSuccess { showToast("تم تشغيل يزن الصوتي 24 ساعة ✓") }
                 .onFailure { showToast("تعذر التشغيل: ${it.message}") }
         } else {
             NikoVoiceService.stop(app)
@@ -709,10 +709,10 @@ class MindViewModel(application: Application) : AndroidViewModel(application) {
     fun executeNikoAction(action: NikoAction) {
         if (action.type == NikoActionType.SAVE_MEMORY) {
             addNote(
-                title = action.title.ifBlank { "ذاكرة من نيكو" },
+                title = action.title.ifBlank { "ذاكرة من يزن" },
                 content = action.text,
                 collectionId = 2L,
-                tags = "نيكو,ذاكرة",
+                tags = "يزن,ذاكرة",
                 sourceType = SourceType.CHAT_SAVE
             )
             return

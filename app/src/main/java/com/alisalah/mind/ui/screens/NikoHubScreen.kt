@@ -132,7 +132,7 @@ fun NikoHubScreen(
     ) { result ->
         val micOk = result[Manifest.permission.RECORD_AUDIO] == true
         if (micOk) onToggleAlwaysOnVoice(true)
-        else onToast("يلزم إذن الميكروفون لتشغيل نيكو الصوتي 24 ساعة")
+        else onToast("يلزم إذن الميكروفون لتشغيل يزن الصوتي 24 ساعة")
     }
 
     val contactsPermLauncher = rememberLauncherForActivityResult(
@@ -238,7 +238,7 @@ fun NikoHubScreen(
             .background(MaterialTheme.colorScheme.background)
             .verticalScroll(rememberScrollState())
             .padding(horizontal = 16.dp)
-            .padding(top = 16.dp, bottom = 104.dp),
+            .padding(top = 8.dp, bottom = 28.dp),
         verticalArrangement = Arrangement.spacedBy(10.dp)
     ) {
         Row(
@@ -248,7 +248,7 @@ fun NikoHubScreen(
             GalaxyAiBadge(size = 46.dp, animating = isVoiceRunning)
             Spacer(Modifier.width(12.dp))
             Column {
-                Text("وضع نيكو والهاتف", style = MaterialTheme.typography.headlineMedium)
+                Text("وضع يزن والهاتف", style = MaterialTheme.typography.headlineMedium)
                 Text(
                     "مساعد صوتي 24 ساعة • يعرف شخصيتك ومن تراسل",
                     style = MaterialTheme.typography.bodySmall,
@@ -271,7 +271,7 @@ fun NikoHubScreen(
                 Column(modifier = Modifier.weight(1f)) {
                     Text("الاستماع المستمر (24 ساعة)", style = MaterialTheme.typography.titleSmall)
                     Text(
-                        if (isVoiceRunning) "نشط: $voiceStatusText" else "متوقف — شغّله ثم قل «يا نيكو»",
+                        if (isVoiceRunning) "نشط: $voiceStatusText" else "متوقف — شغّله ثم قل «يا يزن»",
                         style = MaterialTheme.typography.bodySmall,
                         color = if (isVoiceRunning) pink.tint else MaterialTheme.colorScheme.onSurfaceVariant
                     )
@@ -351,7 +351,7 @@ fun NikoHubScreen(
                 )
                 Spacer(Modifier.height(4.dp))
                 Text(
-                    "نصيحة: يمكنك أيضاً إضافة زر «نيكو الصوتي» في ستارة الإعدادات السريعة لتشغيله وإيقافه بلمسة واحدة.",
+                    "نصيحة: يمكنك أيضاً إضافة زر «يزن الصوتي» في ستارة الإعدادات السريعة لتشغيله وإيقافه بلمسة واحدة.",
                     style = MaterialTheme.typography.labelSmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
@@ -363,7 +363,7 @@ fun NikoHubScreen(
         OneUiCard(contentPadding = PaddingValues(16.dp), modifier = Modifier.fillMaxWidth()) {
             Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                 Column(modifier = Modifier.weight(1f)) {
-                    Text("تفعيل شخصية «نيكو» الدافئة + أفعال الهاتف", style = MaterialTheme.typography.titleSmall)
+                    Text("تفعيل شخصية «يزن» الدافئة + أفعال الهاتف", style = MaterialTheme.typography.titleSmall)
                     Text(
                         "يتكلم كصديق قريب ويصيغ الرسائل بنفس أسلوبك",
                         style = MaterialTheme.typography.bodySmall,

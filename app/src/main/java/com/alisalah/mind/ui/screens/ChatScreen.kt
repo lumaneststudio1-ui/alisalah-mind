@@ -5,12 +5,8 @@ import android.content.Intent
 import android.speech.RecognizerIntent
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
-import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.fadeIn
-import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -27,23 +23,19 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
-import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.ArrowUpward
-import androidx.compose.material.icons.rounded.BookmarkAdd
+import androidx.compose.material.icons.rounded.BookmarkBorder
 import androidx.compose.material.icons.rounded.ContentCopy
-import androidx.compose.material.icons.rounded.Delete
-import androidx.compose.material.icons.rounded.Description
-import androidx.compose.material.icons.rounded.History
-import androidx.compose.material.icons.rounded.Image
-import androidx.compose.material.icons.rounded.Key
+import androidx.compose.material.icons.rounded.EditNote
+import androidx.compose.material.icons.rounded.KeyboardArrowDown
 import androidx.compose.material.icons.rounded.Lock
+import androidx.compose.material.icons.rounded.Menu
 import androidx.compose.material.icons.rounded.Mic
-import androidx.compose.material.icons.rounded.NoteAlt
 import androidx.compose.material.icons.rounded.Public
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Stop
@@ -68,18 +60,17 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
-import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.alisalah.mind.data.local.AppSettingsState
 import com.alisalah.mind.data.local.ChatMessageEntity
-import com.alisalah.mind.data.local.ChatSessionEntity
 import com.alisalah.mind.data.local.CitedSource
 import com.alisalah.mind.data.local.CollectionEntity
 import com.alisalah.mind.data.local.MessageRole
@@ -90,14 +81,11 @@ import com.alisalah.mind.data.rag.RagPromptBuilder
 import com.alisalah.mind.ui.components.MarkdownRichText
 import com.alisalah.mind.ui.components.MindTtsManager
 import com.alisalah.mind.ui.components.SourceBadge
-import com.alisalah.mind.ui.components.formatRelativeDate
 import com.alisalah.mind.ui.theme.GalaxyAiBadge
+import com.alisalah.mind.ui.theme.LocalOneUiDark
 import com.alisalah.mind.ui.theme.OneUiCard
-import com.alisalah.mind.ui.theme.OneUiChip
-import com.alisalah.mind.ui.theme.OneUiCircularIconButton
-import com.alisalah.mind.ui.theme.OneUiIconBadge
 import com.alisalah.mind.ui.theme.OneUiPillButton
-import com.alisalah.mind.ui.theme.oneUiBadgeColors
+import com.alisalah.mind.ui.theme.OneUiSettingsDivider
 import com.alisalah.mind.ui.theme.oneUiBounceClick
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -105,23 +93,20 @@ import com.alisalah.mind.ui.theme.oneUiBounceClick
 fun ChatScreen(
     settings: AppSettingsState,
     collections: List<CollectionEntity>,
-    sessions: List<ChatSessionEntity>,
-    activeSessionId: Long?,
     messages: List<ChatMessageEntity>,
     collectionFilterId: Long?,
     strictMode: Boolean,
     isSending: Boolean,
+    isVoiceRunning: Boolean,
     streamingText: String,
     streamingSources: List<CitedSource>,
-    totalItemsCount: Int,
+    onOpenDrawer: () -> Unit,
     onSelectCollectionFilter: (Long?) -> Unit,
     onToggleStrictMode: (Boolean) -> Unit,
     onSend: (String) -> Unit,
     onStopGeneration: () -> Unit,
     onRegenerate: (ChatMessageEntity) -> Unit,
     onNewChat: () -> Unit,
-    onSelectSession: (ChatSessionEntity) -> Unit,
-    onDeleteSession: (ChatSessionEntity) -> Unit,
     onOpenSource: (Long) -> Unit,
     onExecuteAction: (NikoAction) -> Unit,
     onSaveMessageToVault: (String, Boolean) -> Unit,
@@ -133,8 +118,11 @@ fun ChatScreen(
     val context = LocalContext.current
     val clipboard = LocalClipboardManager.current
     val haptic = LocalHapticFeedback.current
+    val isDark = LocalOneUiDark.current
+
     var inputText by remember { mutableStateOf("") }
-    var showHistory by remember { mutableStateOf(false) }
+    var showScopeSheet by remember { mutableStateOf(false) }
+    var openedSourcesList by remember { mutableStateOf<List<CitedSource>?>(null) }
     var speakingMsgId by remember { mutableStateOf<Long?>(null) }
     val listState = rememberLazyListState()
 
@@ -158,84 +146,63 @@ fun ChatScreen(
     }
 
     LaunchedEffect(messages.size, streamingText.length, isSending) {
-        val totalCount = messages.size + if (isSending) 1 else 0
-        if (totalCount > 0) {
-            runCatching { listState.scrollToItem(totalCount - 1) }
+        val total = messages.size + if (isSending) 1 else 0
+        if (total > 0) {
+            runCatching { listState.scrollToItem(total - 1) }
         }
     }
 
-    if (showHistory) {
+    // Scope & Mode Picker Sheet (clean replacement for permanent chip bar!)
+    if (showScopeSheet) {
         ModalBottomSheet(
-            onDismissRequest = { showHistory = false },
+            onDismissRequest = { showScopeSheet = false },
             containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
-            shape = RoundedCornerShape(topStart = 30.dp, topEnd = 30.dp)
+            shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp)
         ) {
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
                     .padding(horizontal = 20.dp)
-                    .padding(bottom = 28.dp)
+                    .padding(bottom = 28.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Text("سجل المحادثات", style = MaterialTheme.typography.titleLarge, modifier = Modifier.weight(1f))
-                    OneUiPillButton(
-                        text = "جديدة",
-                        leadingIcon = Icons.Rounded.Add,
-                        onClick = {
-                            onNewChat()
-                            showHistory = false
-                        }
-                    )
+                Text("إعدادات المحادثة", style = MaterialTheme.typography.titleLarge)
+
+                OneUiCard(color = MaterialTheme.colorScheme.surfaceContainerHigh, corner = 22.dp) {
+                    ScopeRow(
+                        title = "معلوماتي فقط (صارم)",
+                        subtitle = "يجيب حصرياً من بياناتك دون تأليف",
+                        selected = strictMode,
+                        icon = Icons.Rounded.Lock
+                    ) {
+                        onToggleStrictMode(true)
+                        showScopeSheet = false
+                    }
+                    OneUiSettingsDivider(startPadding = 54.dp)
+                    ScopeRow(
+                        title = "هجين ذكي",
+                        subtitle = "معلوماتك أولاً + المعرفة العامة عند الحاجة",
+                        selected = !strictMode,
+                        icon = Icons.Rounded.Public
+                    ) {
+                        onToggleStrictMode(false)
+                        showScopeSheet = false
+                    }
                 }
-                Spacer(Modifier.height(14.dp))
-                if (sessions.isEmpty()) {
-                    Text(
-                        "لا توجد محادثات سابقة بعد.",
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.padding(vertical = 24.dp)
-                    )
-                } else {
-                    sessions.forEach { s ->
-                        OneUiCard(
-                            onClick = {
-                                onSelectSession(s)
-                                showHistory = false
-                            },
-                            color = if (s.id == activeSessionId) MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.65f)
-                            else MaterialTheme.colorScheme.surfaceContainerHigh,
-                            corner = 20.dp,
-                            contentPadding = PaddingValues(horizontal = 14.dp, vertical = 12.dp),
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(vertical = 4.dp)
-                        ) {
-                            Row(verticalAlignment = Alignment.CenterVertically) {
-                                Column(modifier = Modifier.weight(1f)) {
-                                    Text(
-                                        s.title,
-                                        style = MaterialTheme.typography.titleSmall,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis
-                                    )
-                                    Text(
-                                        formatRelativeDate(s.updatedAt),
-                                        style = MaterialTheme.typography.labelSmall,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                                    )
-                                }
-                                IconButton(onClick = { onDeleteSession(s) }) {
-                                    Icon(
-                                        Icons.Rounded.Delete,
-                                        contentDescription = "حذف",
-                                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                                        modifier = Modifier.size(18.dp)
-                                    )
-                                }
-                            }
+
+                Spacer(Modifier.height(4.dp))
+                Text("نطاق البحث في الأقسام", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
+
+                OneUiCard(color = MaterialTheme.colorScheme.surfaceContainerHigh, corner = 22.dp) {
+                    CollectionScopeRow("كل الأقسام", collectionFilterId == null) {
+                        onSelectCollectionFilter(null)
+                        showScopeSheet = false
+                    }
+                    collections.forEach { col ->
+                        OneUiSettingsDivider(startPadding = 16.dp)
+                        CollectionScopeRow(col.name, collectionFilterId == col.id) {
+                            onSelectCollectionFilter(col.id)
+                            showScopeSheet = false
                         }
                     }
                 }
@@ -243,204 +210,203 @@ fun ChatScreen(
         }
     }
 
+    // Sources Detail Sheet (clean replacement for permanent source carousel!)
+    openedSourcesList?.let { sources ->
+        ModalBottomSheet(
+            onDismissRequest = { openedSourcesList = null },
+            containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
+            shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp)
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 20.dp)
+                    .padding(bottom = 28.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                Text("المصادر (${sources.size})", style = MaterialTheme.typography.titleLarge)
+                sources.forEach { src ->
+                    OneUiCard(
+                        onClick = {
+                            openedSourcesList = null
+                            if (src.itemId > 0) onOpenSource(src.itemId)
+                        },
+                        color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                        corner = 20.dp,
+                        contentPadding = PaddingValues(14.dp),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Text(
+                                "[${src.index}]",
+                                style = MaterialTheme.typography.labelMedium,
+                                color = MaterialTheme.colorScheme.primary,
+                                fontWeight = FontWeight.Bold
+                            )
+                            Spacer(Modifier.width(8.dp))
+                            SourceBadge(src.sourceType)
+                            Spacer(Modifier.width(8.dp))
+                            Text(
+                                src.title,
+                                style = MaterialTheme.typography.titleSmall,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.weight(1f)
+                            )
+                        }
+                        if (src.snippet.isNotBlank()) {
+                            Spacer(Modifier.height(6.dp))
+                            Text(
+                                src.snippet,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                maxLines = 2,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    val activeColName = collections.firstOrNull { it.id == collectionFilterId }?.name
+
     Column(
         modifier = Modifier
             .fillMaxSize()
             .background(MaterialTheme.colorScheme.background)
     ) {
-        // One UI Header
+        // Ultra-Clean ChatGPT-Style Top Header (3 items ONLY)
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 18.dp, vertical = 10.dp),
+                .padding(horizontal = 8.dp, vertical = 6.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
-            GalaxyAiBadge(size = 42.dp, animating = isSending)
-            Spacer(Modifier.width(12.dp))
-            Column(modifier = Modifier.weight(1f)) {
-                Text(
-                    text = settings.assistantName,
-                    style = MaterialTheme.typography.titleLarge
-                )
-                Text(
-                    text = when {
-                        isSending -> "يبحث في معلوماتك ويجيب..."
-                        settings.hasActiveCredentials -> "هجين مباشر • ${settings.activeModel}"
-                        else -> "وضع البحث المحلي • بدون نت"
-                    },
-                    style = MaterialTheme.typography.labelSmall,
-                    color = if (isSending) MaterialTheme.colorScheme.primary
-                    else MaterialTheme.colorScheme.onSurfaceVariant,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
+            IconButton(onClick = onOpenDrawer) {
+                Icon(
+                    Icons.Rounded.Menu,
+                    contentDescription = "القائمة",
+                    tint = MaterialTheme.colorScheme.onBackground
                 )
             }
-            OneUiCircularIconButton(
-                icon = Icons.Rounded.History,
-                contentDescription = "السجل",
-                onClick = { showHistory = true }
-            )
-            Spacer(Modifier.width(8.dp))
-            OneUiCircularIconButton(
-                icon = Icons.Rounded.Add,
-                contentDescription = "محادثة جديدة",
-                onClick = {
-                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                    onNewChat()
-                }
-            )
-        }
 
-        // Strict/Hybrid + Collection scope pills
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .horizontalScroll(rememberScrollState())
-                .padding(horizontal = 16.dp, vertical = 4.dp),
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            OneUiChip(
-                label = if (strictMode) "معلوماتي فقط" else "هجين ذكي",
-                selected = strictMode,
-                leadingIcon = if (strictMode) Icons.Rounded.Lock else Icons.Rounded.Public,
-                onClick = {
-                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                    onToggleStrictMode(!strictMode)
-                }
-            )
-            OneUiChip(
-                label = "كل الأقسام",
-                selected = collectionFilterId == null,
-                onClick = { onSelectCollectionFilter(null) }
-            )
-            collections.forEach { col ->
-                OneUiChip(
-                    label = col.name,
-                    selected = collectionFilterId == col.id,
-                    onClick = { onSelectCollectionFilter(col.id) }
-                )
-            }
-        }
-
-        AnimatedVisibility(visible = !settings.hasActiveCredentials, enter = fadeIn(), exit = fadeOut()) {
-            OneUiCard(
-                onClick = onOpenSettings,
-                color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.72f),
-                corner = 20.dp,
-                contentPadding = PaddingValues(horizontal = 14.dp, vertical = 10.dp),
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 16.dp, vertical = 4.dp)
-            ) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Icon(
-                        Icons.Rounded.Key,
-                        contentDescription = null,
-                        tint = MaterialTheme.colorScheme.primary,
-                        modifier = Modifier.size(19.dp)
-                    )
-                    Spacer(Modifier.width(10.dp))
+            Box(modifier = Modifier.weight(1f), contentAlignment = Alignment.Center) {
+                Row(
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(50))
+                        .clickable { showScopeSheet = true }
+                        .padding(horizontal = 12.dp, vertical = 6.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    if (isVoiceRunning) {
+                        Box(
+                            modifier = Modifier
+                                .size(7.dp)
+                                .clip(CircleShape)
+                                .background(Color(0xFF13A55A))
+                        )
+                        Spacer(Modifier.width(6.dp))
+                    }
                     Text(
-                        "اضغط هنا لإضافة مفتاح Gemini API المجاني وتفعيل البث الفوري وقراءة الصور والصوت.",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onPrimaryContainer
+                        text = buildString {
+                            append(settings.assistantName)
+                            if (activeColName != null) append(" • $activeColName")
+                        },
+                        style = MaterialTheme.typography.titleMedium,
+                        color = MaterialTheme.colorScheme.onBackground,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                    Spacer(Modifier.width(2.dp))
+                    Icon(
+                        Icons.Rounded.KeyboardArrowDown,
+                        contentDescription = "تغيير النطاق والوضع",
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.size(18.dp)
                     )
                 }
             }
+
+            IconButton(onClick = {
+                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                onNewChat()
+            }) {
+                Icon(
+                    Icons.Rounded.EditNote,
+                    contentDescription = "محادثة جديدة",
+                    tint = MaterialTheme.colorScheme.onBackground,
+                    modifier = Modifier.size(25.dp)
+                )
+            }
         }
 
-        // Messages list OR Galaxy AI Bento Welcome
+        // Calm Spacious Messages Area
         if (messages.isEmpty() && !isSending) {
-            Column(
+            Box(
                 modifier = Modifier
                     .weight(1f)
                     .fillMaxWidth()
-                    .padding(horizontal = 18.dp),
-                verticalArrangement = Arrangement.Center,
-                horizontalAlignment = Alignment.CenterHorizontally
+                    .padding(horizontal = 32.dp),
+                contentAlignment = Alignment.Center
             ) {
-                GalaxyAiBadge(size = 64.dp, animating = false)
-                Spacer(Modifier.height(14.dp))
-                Text(
-                    text = "أهلاً بك في ${settings.assistantName}",
-                    style = MaterialTheme.typography.headlineMedium,
-                    color = MaterialTheme.colorScheme.onBackground
-                )
-                Spacer(Modifier.height(6.dp))
-                Text(
-                    text = if (totalItemsCount == 0) {
-                        "غذّه بمعلوماتك، ملفاتك، صورك، وصوتياتك ليصبح ذكاءك الشخصي"
+                Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                    val greeting = if (settings.userName.isNotBlank()) {
+                        val firstName = settings.userName.trim().substringBefore(' ')
+                        "بماذا أساعدك يا $firstName؟"
                     } else {
-                        "لديك $totalItemsCount معلومة مفهرسة وجاهزة للإجابة الفورية"
-                    },
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
-                Spacer(Modifier.height(22.dp))
-
-                // 2x2 Galaxy AI Quick Bento
-                val blue = oneUiBadgeColors("blue")
-                val green = oneUiBadgeColors("green")
-                val orange = oneUiBadgeColors("orange")
-                val pink = oneUiBadgeColors("pink")
-                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                    BentoActionCard(
-                        title = "أضف معلومة",
-                        subtitle = "ملاحظة أو س&ج",
-                        icon = Icons.Rounded.NoteAlt,
-                        badgeBg = blue.background,
-                        badgeTint = blue.tint,
-                        modifier = Modifier.weight(1f),
-                        onClick = onOpenAddSheet
+                        "بماذا أساعدك اليوم؟"
+                    }
+                    Text(
+                        text = greeting,
+                        style = MaterialTheme.typography.headlineMedium,
+                        color = MaterialTheme.colorScheme.onBackground,
+                        textAlign = TextAlign.Center
                     )
-                    BentoActionCard(
-                        title = "لخّص معلوماتي",
-                        subtitle = "أهم ما عندي",
-                        icon = Icons.Rounded.Description,
-                        badgeBg = green.background,
-                        badgeTint = green.tint,
-                        modifier = Modifier.weight(1f),
-                        onClick = { onSend("لخّص لي أهم المعلومات المحفوظة عندي بشكل نقاط واضحة") }
-                    )
-                }
-                Spacer(Modifier.height(10.dp))
-                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                    BentoActionCard(
-                        title = "اقرأ صورة",
-                        subtitle = "فواتير ومستندات",
-                        icon = Icons.Rounded.Image,
-                        badgeBg = orange.background,
-                        badgeTint = orange.tint,
-                        modifier = Modifier.weight(1f),
-                        onClick = onOpenAddSheet
-                    )
-                    BentoActionCard(
-                        title = "سجّل صوتاً",
-                        subtitle = "تفريغ تلقائي لنص",
-                        icon = Icons.Rounded.Mic,
-                        badgeBg = pink.background,
-                        badgeTint = pink.tint,
-                        modifier = Modifier.weight(1f),
-                        onClick = onOpenAddSheet
-                    )
+                    if (!settings.hasActiveCredentials) {
+                        Spacer(Modifier.height(14.dp))
+                        Text(
+                            text = "أضف مفتاح Gemini API من الإعدادات للذكاء السحابي",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(12.dp))
+                                .clickable(onClick = onOpenSettings)
+                                .padding(horizontal = 10.dp, vertical = 6.dp)
+                        )
+                    } else {
+                        Spacer(Modifier.height(8.dp))
+                        Text(
+                            text = if (strictMode) "وضع معلوماتي فقط" else "وضع هجين ذكي",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(12.dp))
+                                .clickable { showScopeSheet = true }
+                                .padding(horizontal = 10.dp, vertical = 4.dp)
+                        )
+                    }
                 }
             }
         } else {
             LazyColumn(
                 state = listState,
                 modifier = Modifier.weight(1f),
-                contentPadding = PaddingValues(start = 14.dp, end = 14.dp, top = 8.dp, bottom = 12.dp),
-                verticalArrangement = Arrangement.spacedBy(12.dp)
+                contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp),
+                verticalArrangement = Arrangement.spacedBy(20.dp)
             ) {
                 items(messages, key = { it.id }) { msg ->
-                    ChatBubbleItem(
+                    ChatMessageRow(
                         message = msg,
+                        isDark = isDark,
                         isSpeaking = speakingMsgId == msg.id,
                         onOpenSource = onOpenSource,
+                        onShowSources = { srcs -> openedSourcesList = srcs },
                         onExecuteAction = onExecuteAction,
                         onCopy = {
-                            val clean = if (msg.role == MessageRole.USER) msg.content else NikoActionParser.parse(msg.content).visibleText
+                            val clean = if (msg.role == MessageRole.USER) msg.content
+                            else NikoActionParser.parse(msg.content).visibleText
                             clipboard.setText(AnnotatedString(clean))
                             onCopied("تم النسخ")
                         },
@@ -453,27 +419,29 @@ fun ChatScreen(
                         onRegenerate = { onRegenerate(msg) }
                     )
                 }
+
                 if (isSending) {
-                    item(key = "streaming_bubble") {
-                        StreamingBubble(
+                    item(key = "streaming_reply") {
+                        StreamingReplyRow(
                             text = streamingText,
                             sources = streamingSources,
-                            onOpenSource = onOpenSource
+                            onOpenSource = onOpenSource,
+                            onShowSources = { openedSourcesList = streamingSources }
                         )
                     }
                 }
             }
         }
 
-        // One UI Floating Pill Composer (leaves comfortable clearance above floating bottom nav)
+        // Single Clean ChatGPT-Style Bottom Composer (ZERO bottom nav bar clutter!)
         Surface(
-            color = MaterialTheme.colorScheme.surface,
+            color = if (isDark) Color(0xFF1C1C1E) else Color.White,
             shape = RoundedCornerShape(30.dp),
-            tonalElevation = 0.dp,
+            shadowElevation = if (isDark) 0.dp else 2.dp,
             modifier = Modifier
                 .fillMaxWidth()
                 .padding(horizontal = 12.dp)
-                .padding(top = 4.dp, bottom = 86.dp)
+                .padding(top = 6.dp, bottom = 12.dp)
         ) {
             Row(
                 modifier = Modifier
@@ -481,22 +449,26 @@ fun ChatScreen(
                     .padding(horizontal = 8.dp, vertical = 6.dp),
                 verticalAlignment = Alignment.Bottom
             ) {
-                OneUiCircularIconButton(
-                    icon = Icons.Rounded.Add,
-                    contentDescription = "إضافة",
-                    size = 40.dp,
-                    onClick = onOpenAddSheet
-                )
-                Spacer(Modifier.width(8.dp))
+                IconButton(
+                    onClick = onOpenAddSheet,
+                    modifier = Modifier.size(40.dp)
+                ) {
+                    Icon(
+                        Icons.Rounded.Add,
+                        contentDescription = "إضافة معلومة أو ملف",
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.size(24.dp)
+                    )
+                }
                 Box(
                     modifier = Modifier
                         .weight(1f)
-                        .padding(vertical = 9.dp),
+                        .padding(vertical = 9.dp, horizontal = 4.dp),
                     contentAlignment = Alignment.CenterStart
                 ) {
                     if (inputText.isEmpty()) {
                         Text(
-                            text = "اسأل من معلوماتك...",
+                            text = "اسأل ${settings.assistantName}...",
                             style = MaterialTheme.typography.bodyLarge,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
@@ -504,160 +476,92 @@ fun ChatScreen(
                     BasicTextField(
                         value = inputText,
                         onValueChange = { inputText = it },
-                        maxLines = 5,
+                        maxLines = 6,
                         textStyle = MaterialTheme.typography.bodyLarge.copy(color = MaterialTheme.colorScheme.onSurface),
                         cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
                         modifier = Modifier.fillMaxWidth()
                     )
                 }
-                Spacer(Modifier.width(6.dp))
-                if (!isSending && inputText.isBlank()) {
-                    OneUiCircularIconButton(
-                        icon = Icons.Rounded.Mic,
-                        contentDescription = "إملاء صوتي",
-                        size = 40.dp,
-                        tint = MaterialTheme.colorScheme.primary,
-                        background = MaterialTheme.colorScheme.primaryContainer,
-                        onClick = {
-                            runCatching {
-                                val intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
-                                    putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
-                                    putExtra(RecognizerIntent.EXTRA_LANGUAGE, "ar")
-                                    putExtra(RecognizerIntent.EXTRA_PROMPT, "تحدث بسؤالك...")
-                                }
-                                voiceLauncher.launch(intent)
-                            }.onFailure {
-                                onVoiceError("خدمة الإملاء الصوتي غير متوفرة على الجهاز")
-                            }
+                Spacer(Modifier.width(4.dp))
+                when {
+                    isSending -> {
+                        Box(
+                            modifier = Modifier
+                                .size(38.dp)
+                                .clip(CircleShape)
+                                .background(MaterialTheme.colorScheme.onBackground)
+                                .oneUiBounceClick(scaleDown = 0.88f, onClick = onStopGeneration),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Icon(
+                                Icons.Rounded.Stop,
+                                contentDescription = "إيقاف",
+                                tint = MaterialTheme.colorScheme.background,
+                                modifier = Modifier.size(18.dp)
+                            )
                         }
-                    )
-                } else if (isSending) {
-                    Box(
-                        modifier = Modifier
-                            .size(40.dp)
-                            .clip(CircleShape)
-                            .background(MaterialTheme.colorScheme.error)
-                            .oneUiBounceClick(scaleDown = 0.88f, onClick = onStopGeneration),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Icon(
-                            Icons.Rounded.Stop,
-                            contentDescription = "إيقاف",
-                            tint = Color.White,
-                            modifier = Modifier.size(20.dp)
-                        )
                     }
-                } else {
-                    Box(
-                        modifier = Modifier
-                            .size(40.dp)
-                            .clip(CircleShape)
-                            .background(MaterialTheme.colorScheme.primary)
-                            .oneUiBounceClick(scaleDown = 0.88f) {
-                                val text = inputText.trim()
-                                if (text.isNotEmpty()) {
-                                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                    inputText = ""
-                                    onSend(text)
+                    inputText.isBlank() -> {
+                        IconButton(
+                            onClick = {
+                                runCatching {
+                                    val intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
+                                        putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
+                                        putExtra(RecognizerIntent.EXTRA_LANGUAGE, "ar")
+                                        putExtra(RecognizerIntent.EXTRA_PROMPT, "تحدث بسؤالك...")
+                                    }
+                                    voiceLauncher.launch(intent)
+                                }.onFailure {
+                                    onVoiceError("خدمة الإملاء الصوتي غير متوفرة على الجهاز")
                                 }
                             },
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Icon(
-                            Icons.Rounded.ArrowUpward,
-                            contentDescription = "إرسال",
-                            tint = Color.White,
-                            modifier = Modifier.size(21.dp)
-                        )
-                    }
-                }
-            }
-        }
-    }
-}
-
-@Composable
-private fun BentoActionCard(
-    title: String,
-    subtitle: String,
-    icon: ImageVector,
-    badgeBg: Color,
-    badgeTint: Color,
-    modifier: Modifier = Modifier,
-    onClick: () -> Unit
-) {
-    OneUiCard(
-        modifier = modifier.oneUiBounceClick(onClick = onClick),
-        contentPadding = PaddingValues(14.dp),
-        corner = 24.dp
-    ) {
-        OneUiIconBadge(icon = icon, tint = badgeTint, background = badgeBg, size = 40.dp, iconSize = 20.dp)
-        Spacer(Modifier.height(10.dp))
-        Text(title, style = MaterialTheme.typography.titleSmall, maxLines = 1)
-        Text(
-            subtitle,
-            style = MaterialTheme.typography.labelSmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-            maxLines = 1
-        )
-    }
-}
-
-@Composable
-private fun StreamingBubble(
-    text: String,
-    sources: List<CitedSource>,
-    onOpenSource: (Long) -> Unit
-) {
-    Column(
-        modifier = Modifier.fillMaxWidth(),
-        horizontalAlignment = Alignment.Start
-    ) {
-        Surface(
-            shape = RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp, bottomStart = 8.dp, bottomEnd = 24.dp),
-            color = MaterialTheme.colorScheme.surface,
-            modifier = Modifier.widthIn(max = 340.dp)
-        ) {
-            Column(modifier = Modifier.padding(horizontal = 15.dp, vertical = 12.dp)) {
-                if (text.isBlank()) {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        GalaxyAiBadge(size = 20.dp, animating = true)
-                        Spacer(Modifier.width(8.dp))
-                        Text(
-                            "أفحص معلوماتك وأصيغ الإجابة...",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                    }
-                } else {
-                    val liveVisible = remember(text) {
-                        val idx = text.indexOf("<<<ACTION")
-                        if (idx >= 0) text.substring(0, idx).trim() else text
-                    }
-                    MarkdownRichText(
-                        markdown = liveVisible,
-                        textColor = MaterialTheme.colorScheme.onSurface,
-                        linkColor = MaterialTheme.colorScheme.primary,
-                        showCursor = true,
-                        onCitationClick = { num ->
-                            sources.firstOrNull { it.index == num }?.itemId?.let(onOpenSource)
+                            modifier = Modifier.size(38.dp)
+                        ) {
+                            Icon(
+                                Icons.Rounded.Mic,
+                                contentDescription = "إملاء صوتي",
+                                tint = MaterialTheme.colorScheme.onSurface,
+                                modifier = Modifier.size(22.dp)
+                            )
                         }
-                    )
+                    }
+                    else -> {
+                        Box(
+                            modifier = Modifier
+                                .size(38.dp)
+                                .clip(CircleShape)
+                                .background(MaterialTheme.colorScheme.onBackground)
+                                .oneUiBounceClick(scaleDown = 0.88f) {
+                                    val text = inputText.trim()
+                                    if (text.isNotEmpty()) {
+                                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                        inputText = ""
+                                        onSend(text)
+                                    }
+                                },
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Icon(
+                                Icons.Rounded.ArrowUpward,
+                                contentDescription = "إرسال",
+                                tint = MaterialTheme.colorScheme.background,
+                                modifier = Modifier.size(20.dp)
+                            )
+                        }
+                    }
                 }
             }
-        }
-        if (sources.isNotEmpty()) {
-            Spacer(Modifier.height(6.dp))
-            SourcesCarousel(sources = sources, onOpenSource = onOpenSource)
         }
     }
 }
 
 @Composable
-private fun ChatBubbleItem(
+private fun ChatMessageRow(
     message: ChatMessageEntity,
+    isDark: Boolean,
     isSpeaking: Boolean,
     onOpenSource: (Long) -> Unit,
+    onShowSources: (List<CitedSource>) -> Unit,
     onExecuteAction: (NikoAction) -> Unit,
     onCopy: () -> Unit,
     onCodeCopied: () -> Unit,
@@ -666,126 +570,72 @@ private fun ChatBubbleItem(
     onRegenerate: () -> Unit
 ) {
     val isUser = message.role == MessageRole.USER
-    val parsedReply = remember(message.content, isUser) {
-        if (isUser) null else NikoActionParser.parse(message.content)
-    }
-    val displayText = parsedReply?.visibleText ?: message.content
-    val pendingActions = parsedReply?.actions.orEmpty()
-    val sources: List<CitedSource> = remember(message.sourcesJson) {
-        if (isUser) emptyList() else RagPromptBuilder.deserializeSources(message.sourcesJson)
-    }
-
-    Column(
-        modifier = Modifier.fillMaxWidth(),
-        horizontalAlignment = if (isUser) Alignment.End else Alignment.Start
-    ) {
-        Surface(
-            shape = RoundedCornerShape(
-                topStart = 24.dp,
-                topEnd = 24.dp,
-                bottomStart = if (isUser) 24.dp else 8.dp,
-                bottomEnd = if (isUser) 8.dp else 24.dp
-            ),
-            color = if (isUser) com.alisalah.mind.ui.theme.OneUiBlue else MaterialTheme.colorScheme.surface,
-            modifier = Modifier.widthIn(max = 340.dp)
+    if (isUser) {
+        val bubbleBg = if (isDark) Color(0xFF222328) else Color(0xFFE7EBF2)
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.Start
         ) {
-            Column(modifier = Modifier.padding(horizontal = 15.dp, vertical = 12.dp)) {
-                if (isUser) {
-                    Text(
-                        text = message.content,
-                        style = MaterialTheme.typography.bodyLarge,
-                        color = Color.White
-                    )
-                } else {
-                    MarkdownRichText(
-                        markdown = displayText,
-                        textColor = MaterialTheme.colorScheme.onSurface,
-                        linkColor = MaterialTheme.colorScheme.primary,
-                        onCitationClick = { num ->
-                            sources.firstOrNull { it.index == num }?.itemId?.let(onOpenSource)
-                        },
-                        onCodeCopied = onCodeCopied
-                    )
-                }
-                Spacer(Modifier.height(8.dp))
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(10.dp)
-                ) {
-                    if (!isUser && !message.modelUsed.isNullOrBlank()) {
-                        Text(
-                            text = if (message.isOfflineFallback) "محلي بدون نت" else message.modelUsed,
-                            style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                    }
-                    Icon(
-                        imageVector = Icons.Rounded.ContentCopy,
-                        contentDescription = "نسخ",
-                        tint = if (isUser) Color.White.copy(alpha = 0.85f) else MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.size(16.dp).clickable(onClick = onCopy)
-                    )
-                    Icon(
-                        imageVector = Icons.Rounded.BookmarkAdd,
-                        contentDescription = "حفظ",
-                        tint = if (isUser) Color.White.copy(alpha = 0.85f) else MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.size(16.dp).clickable(onClick = onSaveToVault)
-                    )
-                    if (!isUser) {
-                        Icon(
-                            imageVector = if (isSpeaking) Icons.Rounded.VolumeOff else Icons.Rounded.VolumeUp,
-                            contentDescription = "قراءة صوتية",
-                            tint = if (isSpeaking) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
-                            modifier = Modifier.size(17.dp).clickable(onClick = onToggleSpeak)
-                        )
-                        Icon(
-                            imageVector = Icons.Rounded.Refresh,
-                            contentDescription = "إعادة التوليد",
-                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                            modifier = Modifier.size(16.dp).clickable(onClick = onRegenerate)
-                        )
-                    }
-                }
+            Surface(
+                shape = RoundedCornerShape(22.dp),
+                color = bubbleBg,
+                modifier = Modifier.widthIn(max = 310.dp)
+            ) {
+                Text(
+                    text = message.content,
+                    style = MaterialTheme.typography.bodyLarge,
+                    color = MaterialTheme.colorScheme.onBackground,
+                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 11.dp)
+                )
             }
         }
+        return
+    }
 
-        if (pendingActions.isNotEmpty()) {
-            Spacer(Modifier.height(6.dp))
-            pendingActions.forEach { action ->
+    // AI Reply: full width directly on background — calm ChatGPT reading experience!
+    val parsedReply = remember(message.content) { NikoActionParser.parse(message.content) }
+    val sources = remember(message.sourcesJson) { RagPromptBuilder.deserializeSources(message.sourcesJson) }
+
+    Column(modifier = Modifier.fillMaxWidth()) {
+        MarkdownRichText(
+            markdown = parsedReply.visibleText,
+            textColor = MaterialTheme.colorScheme.onBackground,
+            linkColor = MaterialTheme.colorScheme.primary,
+            onCitationClick = { num ->
+                sources.firstOrNull { it.index == num }?.itemId?.let(onOpenSource)
+            },
+            onCodeCopied = onCodeCopied
+        )
+
+        if (parsedReply.actions.isNotEmpty()) {
+            Spacer(Modifier.height(10.dp))
+            parsedReply.actions.forEach { action ->
                 OneUiCard(
-                    color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.85f),
-                    corner = 20.dp,
-                    contentPadding = PaddingValues(13.dp),
-                    modifier = Modifier.widthIn(max = 320.dp)
+                    color = MaterialTheme.colorScheme.surface,
+                    corner = 22.dp,
+                    contentPadding = PaddingValues(14.dp),
+                    modifier = Modifier.fillMaxWidth()
                 ) {
                     Text(
                         text = action.type.labelAr + if (action.recipient.isNotBlank()) " — ${action.recipient}" else "",
-                        style = MaterialTheme.typography.titleSmall,
-                        color = MaterialTheme.colorScheme.onPrimaryContainer
+                        style = MaterialTheme.typography.titleSmall
                     )
                     if (action.title.isNotBlank()) {
-                        Text(
-                            action.title,
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onPrimaryContainer
-                        )
+                        Text(action.title, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     }
                     if (action.text.isNotBlank()) {
                         Spacer(Modifier.height(4.dp))
                         Text(
                             action.text,
                             style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.9f),
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
                             maxLines = 4,
                             overflow = TextOverflow.Ellipsis
                         )
                     }
-                    Spacer(Modifier.height(8.dp))
+                    Spacer(Modifier.height(10.dp))
                     OneUiPillButton(
-                        text = when (action.type) {
-                            NikoActionType.SAVE_MEMORY -> "حفظ في الذاكرة"
-                            else -> "تأكيد وتنفيذ"
-                        },
+                        text = if (action.type == NikoActionType.SAVE_MEMORY) "حفظ في الذاكرة" else "تأكيد وتنفيذ",
                         onClick = { onExecuteAction(action) },
                         modifier = Modifier.fillMaxWidth()
                     )
@@ -793,49 +643,164 @@ private fun ChatBubbleItem(
             }
         }
 
-        if (sources.isNotEmpty()) {
-            Spacer(Modifier.height(6.dp))
-            SourcesCarousel(sources = sources, onOpenSource = onOpenSource)
+        Spacer(Modifier.height(8.dp))
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(14.dp)
+        ) {
+            Icon(
+                Icons.Rounded.ContentCopy,
+                contentDescription = "نسخ",
+                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.size(17.dp).clickable(onClick = onCopy)
+            )
+            Icon(
+                if (isSpeaking) Icons.Rounded.VolumeOff else Icons.Rounded.VolumeUp,
+                contentDescription = "قراءة صوتية",
+                tint = if (isSpeaking) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.size(18.dp).clickable(onClick = onToggleSpeak)
+            )
+            Icon(
+                Icons.Rounded.Refresh,
+                contentDescription = "إعادة التوليد",
+                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.size(17.dp).clickable(onClick = onRegenerate)
+            )
+            Icon(
+                Icons.Rounded.BookmarkBorder,
+                contentDescription = "حفظ في المعرفة",
+                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.size(17.dp).clickable(onClick = onSaveToVault)
+            )
+            if (sources.isNotEmpty()) {
+                Surface(
+                    onClick = { onShowSources(sources) },
+                    shape = RoundedCornerShape(50),
+                    color = MaterialTheme.colorScheme.surfaceContainerHigh
+                ) {
+                    Text(
+                        text = "المصادر (${sources.size})",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
+                    )
+                }
+            }
         }
     }
 }
 
 @Composable
-private fun SourcesCarousel(
+private fun StreamingReplyRow(
+    text: String,
     sources: List<CitedSource>,
-    onOpenSource: (Long) -> Unit
+    onOpenSource: (Long) -> Unit,
+    onShowSources: () -> Unit
+) {
+    Column(modifier = Modifier.fillMaxWidth()) {
+        if (text.isBlank()) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                GalaxyAiBadge(size = 18.dp, animating = true)
+                Spacer(Modifier.width(10.dp))
+                Text(
+                    text = "جارٍ التفكير...",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+        } else {
+            val liveVisible = remember(text) {
+                val idx = text.indexOf("<<<ACTION")
+                if (idx >= 0) text.substring(0, idx).trim() else text
+            }
+            MarkdownRichText(
+                markdown = liveVisible,
+                textColor = MaterialTheme.colorScheme.onBackground,
+                linkColor = MaterialTheme.colorScheme.primary,
+                showCursor = true,
+                onCitationClick = { num ->
+                    sources.firstOrNull { it.index == num }?.itemId?.let(onOpenSource)
+                }
+            )
+        }
+        if (sources.isNotEmpty()) {
+            Spacer(Modifier.height(8.dp))
+            Surface(
+                onClick = onShowSources,
+                shape = RoundedCornerShape(50),
+                color = MaterialTheme.colorScheme.surfaceContainerHigh
+            ) {
+                Text(
+                    text = "المصادر (${sources.size})",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun ScopeRow(
+    title: String,
+    subtitle: String,
+    selected: Boolean,
+    icon: androidx.compose.ui.graphics.vector.ImageVector,
+    onClick: () -> Unit
 ) {
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .horizontalScroll(rememberScrollState()),
-        horizontalArrangement = Arrangement.spacedBy(8.dp)
+            .clickable(onClick = onClick)
+            .padding(horizontal = 16.dp, vertical = 14.dp),
+        verticalAlignment = Alignment.CenterVertically
     ) {
-        sources.forEach { src ->
-            OneUiCard(
-                onClick = { if (src.itemId > 0) onOpenSource(src.itemId) },
-                corner = 18.dp,
-                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 9.dp),
-                modifier = Modifier.widthIn(max = 215.dp)
-            ) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Text(
-                        "[${src.index}]",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.primary,
-                        fontWeight = FontWeight.Bold
-                    )
-                    Spacer(Modifier.width(5.dp))
-                    SourceBadge(src.sourceType)
-                }
-                Spacer(Modifier.height(4.dp))
-                Text(
-                    text = src.title,
-                    style = MaterialTheme.typography.labelMedium,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
-            }
+        Icon(
+            icon,
+            contentDescription = null,
+            tint = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier.size(20.dp)
+        )
+        Spacer(Modifier.width(14.dp))
+        Column(modifier = Modifier.weight(1f)) {
+            Text(
+                title,
+                style = MaterialTheme.typography.titleSmall,
+                color = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface
+            )
+            Text(subtitle, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
+    }
+}
+
+@Composable
+private fun CollectionScopeRow(
+    label: String,
+    selected: Boolean,
+    onClick: () -> Unit
+) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clickable(onClick = onClick)
+            .padding(horizontal = 16.dp, vertical = 13.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Text(
+            label,
+            style = MaterialTheme.typography.bodyLarge,
+            color = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface,
+            fontWeight = if (selected) FontWeight.Bold else FontWeight.Normal,
+            modifier = Modifier.weight(1f)
+        )
+        if (selected) {
+            Box(
+                modifier = Modifier
+                    .size(8.dp)
+                    .clip(CircleShape)
+                    .background(MaterialTheme.colorScheme.primary)
+            )
         }
     }
 }

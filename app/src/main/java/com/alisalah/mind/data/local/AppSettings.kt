@@ -23,7 +23,7 @@ data class AppSettingsState(
     val openAiApiKey: String = "",
     val openAiModel: String = DEFAULT_OPENAI_MODEL,
     val strictModeDefault: Boolean = true,
-    val assistantName: String = "نيكو",
+    val assistantName: String = "يزن",
     val customInstructions: String = "",
     val themeMode: ThemeMode = ThemeMode.DARK,
     // Niko Personalization & Phone Context
@@ -38,7 +38,7 @@ data class AppSettingsState(
     val rootScanPath: String = "/sdcard/Documents",
     // 24/7 Always-On Voice Assistant
     val alwaysOnVoiceEnabled: Boolean = false,
-    val wakeWords: String = "يا نيكو, نيكو, يا عقلي, عقلي",
+    val wakeWords: String = "يا يزن, يزن, يا عقلي, عقلي",
     val voiceAutoSpeakReply: Boolean = true,
     val voiceStartOnBoot: Boolean = false
 ) {
@@ -91,6 +91,10 @@ class AppSettingsStore(context: Context) {
         val theme = ThemeMode.entries.firstOrNull { it.name == themeName } ?: ThemeMode.DARK
 
         val geminiEnc = prefs.getString(KEY_GEMINI_API_KEY_ENC, "").orEmpty()
+        val rawAssistantName = prefs.getString(KEY_ASSISTANT_NAME, "يزن").orEmpty().ifBlank { "يزن" }
+        val migratedAssistantName = if (rawAssistantName == "نيكو") "يزن" else rawAssistantName
+        val rawWakeWords = prefs.getString(KEY_WAKE_WORDS, "يا يزن, يزن, يا عقلي, عقلي").orEmpty().ifBlank { "يا يزن, يزن, يا عقلي, عقلي" }
+        val migratedWakeWords = rawWakeWords.replace("نيكو", "يزن")
         val openAiEnc = prefs.getString(KEY_OPENAI_API_KEY_ENC, "").orEmpty()
         val allowedPkgs = prefs.getStringSet(
             KEY_ALLOWED_NOTIF_PKGS,
@@ -108,7 +112,7 @@ class AppSettingsStore(context: Context) {
             openAiModel = prefs.getString(KEY_OPENAI_MODEL, AppSettingsState.DEFAULT_OPENAI_MODEL)
                 .orEmpty().ifBlank { AppSettingsState.DEFAULT_OPENAI_MODEL },
             strictModeDefault = prefs.getBoolean(KEY_STRICT_MODE, true),
-            assistantName = prefs.getString(KEY_ASSISTANT_NAME, "نيكو").orEmpty().ifBlank { "نيكو" },
+            assistantName = migratedAssistantName,
             customInstructions = prefs.getString(KEY_CUSTOM_INSTRUCTIONS, "").orEmpty(),
             themeMode = theme,
             nikoEnabled = prefs.getBoolean(KEY_NIKO_ENABLED, true),
@@ -121,7 +125,7 @@ class AppSettingsStore(context: Context) {
             rootEnabled = prefs.getBoolean(KEY_ROOT_ENABLED, false),
             rootScanPath = prefs.getString(KEY_ROOT_SCAN_PATH, "/sdcard/Documents").orEmpty().ifBlank { "/sdcard/Documents" },
             alwaysOnVoiceEnabled = prefs.getBoolean(KEY_VOICE_24H, false),
-            wakeWords = prefs.getString(KEY_WAKE_WORDS, "يا نيكو, نيكو, يا عقلي, عقلي").orEmpty().ifBlank { "يا نيكو, نيكو, يا عقلي, عقلي" },
+            wakeWords = migratedWakeWords,
             voiceAutoSpeakReply = prefs.getBoolean(KEY_VOICE_AUTO_SPEAK, true),
             voiceStartOnBoot = prefs.getBoolean(KEY_VOICE_BOOT, false)
         )
@@ -136,7 +140,7 @@ class AppSettingsStore(context: Context) {
             .putString(KEY_OPENAI_API_KEY_ENC, KeystoreCipher.encrypt(state.openAiApiKey.trim()))
             .putString(KEY_OPENAI_MODEL, state.openAiModel.trim().ifBlank { AppSettingsState.DEFAULT_OPENAI_MODEL })
             .putBoolean(KEY_STRICT_MODE, state.strictModeDefault)
-            .putString(KEY_ASSISTANT_NAME, state.assistantName.trim().ifBlank { "نيكو" })
+            .putString(KEY_ASSISTANT_NAME, state.assistantName.trim().ifBlank { "يزن" })
             .putString(KEY_CUSTOM_INSTRUCTIONS, state.customInstructions.trim())
             .putString(KEY_THEME, state.themeMode.name)
             .putBoolean(KEY_NIKO_ENABLED, state.nikoEnabled)
@@ -149,7 +153,7 @@ class AppSettingsStore(context: Context) {
             .putBoolean(KEY_ROOT_ENABLED, state.rootEnabled)
             .putString(KEY_ROOT_SCAN_PATH, state.rootScanPath.trim().ifBlank { "/sdcard/Documents" })
             .putBoolean(KEY_VOICE_24H, state.alwaysOnVoiceEnabled)
-            .putString(KEY_WAKE_WORDS, state.wakeWords.trim().ifBlank { "يا نيكو, نيكو, يا عقلي, عقلي" })
+            .putString(KEY_WAKE_WORDS, state.wakeWords.trim().ifBlank { "يا يزن, يزن, يا عقلي, عقلي" })
             .putBoolean(KEY_VOICE_AUTO_SPEAK, state.voiceAutoSpeakReply)
             .putBoolean(KEY_VOICE_BOOT, state.voiceStartOnBoot)
             .apply()

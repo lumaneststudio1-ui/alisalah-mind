@@ -44,7 +44,7 @@ object NikoContextBuilder {
         val fmt = SimpleDateFormat("MM-dd HH:mm", Locale.US)
 
         return buildString {
-            append("=== ملف شخصية المستخدم (وضع نيكو) ===\n")
+            append("=== ملف شخصية المستخدم (وضع يزن) ===\n")
             if (settings.userName.isNotBlank()) append("الاسم: ${settings.userName}\n")
             if (settings.userBio.isNotBlank()) append("نبذة عنه: ${settings.userBio}\n")
             if (settings.defaultDialect.isNotBlank()) append("أسلوبه/لهجته المفضلة: ${settings.defaultDialect}\n")
@@ -85,7 +85,7 @@ object NikoContextBuilder {
     fun buildNikoActionInstruction(): String {
         return """
 
-إمكانيات «نيكو» (تنفيذ أفعال الهاتف بتأكيد المستخدم):
+إمكانيات «يزن» (تنفيذ أفعال الهاتف بتأكيد المستخدم):
 إذا طلب المستخدم صراحةً إرسال رسالة واتساب، رسالة SMS، الاتصال بشخص، ضبط منبّه، إضافة موعد، أو حفظ معلومة عن نفسه/شخص، أضف في نهاية ردك الكتلة التالية (واحدة فقط لكل فعل) بصيغة JSON صالحة ليظهر للمستخدم زر تأكيد جاهز (لن يُنفّذ شيء إلا بعد ضغطة المستخدم):
 <<<ACTION
 {"type":"whatsapp","recipient":"الاسم","phone":"الرقم_إن_وجد","text":"نص الرسالة بأسلوب المستخدم"}

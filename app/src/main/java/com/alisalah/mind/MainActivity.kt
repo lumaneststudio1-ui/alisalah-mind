@@ -11,14 +11,12 @@ import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedContent
-import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -26,30 +24,43 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.windowInsetsPadding
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.ArrowForward
 import androidx.compose.material.icons.rounded.AutoAwesome
-import androidx.compose.material.icons.rounded.ChatBubbleOutline
+import androidx.compose.material.icons.rounded.DarkMode
+import androidx.compose.material.icons.rounded.Delete
+import androidx.compose.material.icons.rounded.EditNote
 import androidx.compose.material.icons.rounded.Folder
 import androidx.compose.material.icons.rounded.LibraryBooks
+import androidx.compose.material.icons.rounded.LightMode
+import androidx.compose.material.icons.rounded.Menu
 import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.DrawerValue
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.ModalDrawerSheet
+import androidx.compose.material3.ModalNavigationDrawer
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.rememberDrawerState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
@@ -58,26 +69,27 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
-import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import androidx.core.content.ContextCompat
 import androidx.core.content.FileProvider
 import androidx.core.view.WindowCompat
 import androidx.lifecycle.viewmodel.compose.viewModel
+import com.alisalah.mind.data.local.ChatSessionEntity
 import com.alisalah.mind.data.local.SourceType
+import com.alisalah.mind.data.local.ThemeMode
 import com.alisalah.mind.ui.components.AddKnowledgeSheet
 import com.alisalah.mind.ui.components.AudioRecordDialog
 import com.alisalah.mind.ui.components.ItemDetailSheet
@@ -89,7 +101,9 @@ import com.alisalah.mind.ui.screens.SettingsScreen
 import com.alisalah.mind.ui.state.MainTab
 import com.alisalah.mind.ui.state.MindViewModel
 import com.alisalah.mind.ui.theme.AliSalahMindTheme
+import com.alisalah.mind.ui.theme.OneUiBlue
 import com.alisalah.mind.ui.theme.isOneUiDark
+import kotlinx.coroutines.launch
 import java.io.File
 import java.text.SimpleDateFormat
 import java.util.Date
@@ -114,7 +128,7 @@ class MainActivity : ComponentActivity() {
             }
             AliSalahMindTheme(themeMode = settings.themeMode) {
                 CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Rtl) {
-                    MindRootScaffold(vm = vm)
+                    MindRootScaffold(vm = vm, isDark = dark)
                 }
             }
         }
@@ -122,8 +136,10 @@ class MainActivity : ComponentActivity() {
 }
 
 @Composable
-private fun MindRootScaffold(vm: MindViewModel) {
+private fun MindRootScaffold(vm: MindViewModel, isDark: Boolean) {
     val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    val drawerState = rememberDrawerState(DrawerValue.Closed)
     val snackbarHostState = remember { SnackbarHostState() }
 
     val selectedTab by vm.selectedTab.collectAsState()
@@ -209,165 +225,356 @@ private fun MindRootScaffold(vm: MindViewModel) {
         else micPermissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
     }
 
-    Surface(
-        modifier = Modifier.fillMaxSize(),
-        color = MaterialTheme.colorScheme.background
-    ) {
-        Box(
-            modifier = Modifier
-                .fillMaxSize()
-                .windowInsetsPadding(WindowInsets.safeDrawing)
-        ) {
-        AnimatedContent(
-            targetState = selectedTab,
-            transitionSpec = {
-                fadeIn(tween(170)) togetherWith fadeOut(tween(130))
-            },
-            label = "tabTransition",
-            modifier = Modifier.fillMaxSize()
-        ) { tab ->
-            when (tab) {
-                MainTab.CHAT -> ChatScreen(
-                    settings = settings,
-                    collections = collections,
-                    sessions = sessions,
-                    activeSessionId = activeSessionId,
-                    messages = messages,
-                    collectionFilterId = chatCollectionFilterId,
-                    strictMode = chatStrictMode,
-                    isSending = isSending,
-                    streamingText = streamingText,
-                    streamingSources = streamingSources,
-                    totalItemsCount = allItems.size,
-                    onSelectCollectionFilter = vm::setChatCollectionFilter,
-                    onToggleStrictMode = vm::setChatStrictMode,
-                    onSend = { vm.sendChatMessage(it) },
-                    onStopGeneration = vm::stopGeneration,
-                    onRegenerate = vm::regenerateReply,
-                    onNewChat = vm::startNewChat,
-                    onSelectSession = vm::selectSession,
-                    onDeleteSession = vm::deleteSession,
-                    onOpenSource = vm::openItemById,
-                    onExecuteAction = vm::executeNikoAction,
-                    onSaveMessageToVault = vm::saveMessageToKnowledge,
-                    onOpenAddSheet = { showAddSheet = true },
-                    onOpenSettings = { vm.selectTab(MainTab.SETTINGS) },
-                    onCopied = vm::showToast,
-                    onVoiceError = vm::showToast
-                )
+    fun openDrawer() {
+        scope.launch { drawerState.open() }
+    }
 
-                MainTab.LIBRARY -> LibraryScreen(
-                    items = filteredItems,
-                    collections = collections,
-                    query = libraryQuery,
-                    selectedCollectionId = libraryCollectionId,
-                    selectedSourceType = librarySourceFilter,
-                    sortOrder = librarySort,
-                    pendingCount = vaultStats.pendingItems + vaultStats.errorItems,
-                    onQueryChange = vm::setLibraryQuery,
-                    onSelectCollection = vm::setLibraryCollection,
-                    onSelectSourceType = vm::setLibrarySourceFilter,
-                    onSelectSort = vm::setLibrarySort,
-                    onItemClick = vm::openItem,
-                    onTogglePin = vm::togglePin,
-                    onMoveItem = vm::moveItemToCollection,
-                    onRetryItem = vm::retryExtraction,
-                    onDeleteItem = vm::deleteItem,
-                    onProcessPending = vm::processAllPending,
-                    onAddClick = { showAddSheet = true },
-                    onCopied = { vm.showToast("تم النسخ") }
-                )
-
-                MainTab.NIKO -> NikoHubScreen(
-                    settings = settings,
-                    people = people,
-                    recentEvents = recentEvents,
-                    isVoiceRunning = isVoiceRunning,
-                    voiceStatusText = voiceStatusText,
-                    voiceLastHeard = voiceLastHeard,
-                    rootStatusText = rootStatusText,
-                    onSaveSettings = vm::updateSettings,
-                    onToggleAlwaysOnVoice = vm::setAlwaysOnVoice,
-                    onSavePerson = vm::savePerson,
-                    onDeletePerson = vm::deletePerson,
-                    onClearEvents = vm::clearCapturedEvents,
-                    onSyncContacts = vm::syncContacts,
-                    onSyncCallLog = vm::syncCallLog,
-                    onSyncSms = vm::syncSms,
-                    onSyncCalendar = vm::syncCalendar,
-                    onCheckRoot = vm::checkRoot,
-                    onScanRootFolder = vm::scanRootFolder,
-                    onToast = vm::showToast
-                )
-
-                MainTab.COLLECTIONS -> CollectionsScreen(
-                    collections = collections,
-                    allItems = allItems,
-                    onCreateCollection = vm::addCollection,
-                    onUpdateCollection = vm::updateCollection,
-                    onDeleteCollection = vm::deleteCollection,
-                    onOpenInLibrary = vm::openCollectionInLibrary,
-                    onAskInChat = vm::openCollectionInChat
-                )
-
-                MainTab.SETTINGS -> SettingsScreen(
-                    settings = settings,
-                    stats = vaultStats,
-                    connectionTestStatus = connectionTestStatus,
-                    onSaveSettings = vm::updateSettings,
-                    onTestConnection = vm::testAiConnection,
-                    onProcessPending = vm::processAllPending,
-                    onExportBackup = {
-                        val stamp = SimpleDateFormat("yyyyMMdd_HHmm", Locale.US).format(Date())
-                        exportBackupLauncher.launch("alisalah_mind_backup_$stamp.zip")
-                    },
-                    onImportBackup = {
-                        importBackupLauncher.launch(arrayOf("application/zip", "application/octet-stream", "*/*"))
-                    }
-                )
-            }
+    fun closeDrawerAnd(action: () -> Unit) {
+        scope.launch {
+            drawerState.close()
+            action()
         }
+    }
 
-        // Snackbar positioned nicely above floating pill nav
-        SnackbarHost(
-            hostState = snackbarHostState,
-            modifier = Modifier
-                .align(Alignment.BottomCenter)
-                .padding(bottom = 88.dp, start = 16.dp, end = 16.dp)
-        )
-
-        // Floating One UI 7 Pill Navigation Bar
-        FloatingOneUiNavBar(
-            selectedTab = selectedTab,
-            pendingCount = vaultStats.pendingItems + vaultStats.errorItems,
-            onSelect = vm::selectTab,
-            modifier = Modifier
-                .align(Alignment.BottomCenter)
-                .padding(horizontal = 18.dp, vertical = 12.dp)
-        )
-
-        if (isBusy) {
-            Box(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .background(Color.Black.copy(alpha = 0.45f)),
-                contentAlignment = Alignment.Center
+    ModalNavigationDrawer(
+        drawerState = drawerState,
+        drawerContent = {
+            ModalDrawerSheet(
+                drawerContainerColor = if (isDark) Color(0xFF121214) else Color.White,
+                drawerContentColor = MaterialTheme.colorScheme.onSurface,
+                modifier = Modifier.width(305.dp)
             ) {
-                Surface(
-                    shape = RoundedCornerShape(26.dp),
-                    color = MaterialTheme.colorScheme.surface
+                Column(
+                    modifier = Modifier
+                        .fillMaxHeight()
+                        .windowInsetsPadding(WindowInsets.safeDrawing)
+                        .padding(horizontal = 12.dp, vertical = 10.dp)
                 ) {
+                    // New Chat primary row
                     Row(
-                        modifier = Modifier.padding(horizontal = 24.dp, vertical = 18.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(16.dp))
+                            .clickable {
+                                closeDrawerAnd {
+                                    vm.startNewChat()
+                                    vm.selectTab(MainTab.CHAT)
+                                }
+                            }
+                            .padding(horizontal = 12.dp, vertical = 12.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        CircularProgressIndicator(modifier = Modifier.size(22.dp), strokeWidth = 2.5.dp)
-                        Spacer(Modifier.width(14.dp))
-                        Text("جارٍ المعالجة بالذكاء...", style = MaterialTheme.typography.titleSmall)
+                        Icon(Icons.Rounded.EditNote, contentDescription = null, tint = MaterialTheme.colorScheme.onSurface, modifier = Modifier.size(22.dp))
+                        Spacer(Modifier.width(12.dp))
+                        Text("محادثة جديدة", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
+                    }
+
+                    Spacer(Modifier.height(6.dp))
+
+                    // Clean sections (replaces cluttered 5-tab bottom bar!)
+                    DrawerNavRow(
+                        icon = Icons.Rounded.LibraryBooks,
+                        label = "قاعدة المعرفة",
+                        badgeText = allItems.size.takeIf { it > 0 }?.toString(),
+                        hasAlertDot = (vaultStats.pendingItems + vaultStats.errorItems) > 0,
+                        selected = selectedTab == MainTab.LIBRARY
+                    ) { closeDrawerAnd { vm.selectTab(MainTab.LIBRARY) } }
+
+                    DrawerNavRow(
+                        icon = Icons.Rounded.AutoAwesome,
+                        label = "يزن والصوت 24 ساعة",
+                        activeDotColor = if (isVoiceRunning) Color(0xFF13A55A) else null,
+                        selected = selectedTab == MainTab.NIKO
+                    ) { closeDrawerAnd { vm.selectTab(MainTab.NIKO) } }
+
+                    DrawerNavRow(
+                        icon = Icons.Rounded.Folder,
+                        label = "الأقسام",
+                        selected = selectedTab == MainTab.COLLECTIONS
+                    ) { closeDrawerAnd { vm.selectTab(MainTab.COLLECTIONS) } }
+
+                    DrawerNavRow(
+                        icon = Icons.Rounded.Settings,
+                        label = "الإعدادات",
+                        selected = selectedTab == MainTab.SETTINGS
+                    ) { closeDrawerAnd { vm.selectTab(MainTab.SETTINGS) } }
+
+                    HorizontalDivider(
+                        modifier = Modifier.padding(vertical = 10.dp, horizontal = 8.dp),
+                        color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f)
+                    )
+
+                    Text(
+                        "المحادثات",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp)
+                    )
+
+                    LazyColumn(
+                        modifier = Modifier.weight(1f),
+                        verticalArrangement = Arrangement.spacedBy(2.dp)
+                    ) {
+                        items(sessions, key = { it.id }) { s: ChatSessionEntity ->
+                            val isSelected = selectedTab == MainTab.CHAT && s.id == activeSessionId
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clip(RoundedCornerShape(14.dp))
+                                    .background(
+                                        if (isSelected) MaterialTheme.colorScheme.surfaceContainerHigh
+                                        else Color.Transparent
+                                    )
+                                    .clickable {
+                                        closeDrawerAnd {
+                                            vm.selectSession(s)
+                                            vm.selectTab(MainTab.CHAT)
+                                        }
+                                    }
+                                    .padding(start = 12.dp, end = 4.dp, top = 8.dp, bottom = 8.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Text(
+                                    text = s.title,
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier.weight(1f)
+                                )
+                                IconButton(
+                                    onClick = { vm.deleteSession(s) },
+                                    modifier = Modifier.size(30.dp)
+                                ) {
+                                    Icon(
+                                        Icons.Rounded.Delete,
+                                        contentDescription = "حذف",
+                                        tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.65f),
+                                        modifier = Modifier.size(16.dp)
+                                    )
+                                }
+                            }
+                        }
+                    }
+
+                    HorizontalDivider(
+                        modifier = Modifier.padding(vertical = 8.dp, horizontal = 8.dp),
+                        color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f)
+                    )
+
+                    // Profile & Theme Toggle footer
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 8.dp, vertical = 4.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        val initial = settings.userName.trim().firstOrNull()?.toString()
+                            ?: settings.assistantName.trim().firstOrNull()?.toString() ?: "ع"
+                        Box(
+                            modifier = Modifier
+                                .size(34.dp)
+                                .clip(CircleShape)
+                                .background(OneUiBlue),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Text(initial, color = Color.White, fontWeight = FontWeight.Bold)
+                        }
+                        Spacer(Modifier.width(10.dp))
+                        Text(
+                            text = settings.userName.ifBlank { settings.assistantName },
+                            style = MaterialTheme.typography.titleSmall,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f)
+                        )
+                        IconButton(onClick = {
+                            val next = if (isDark) ThemeMode.LIGHT else ThemeMode.DARK
+                            vm.updateSettings(settings.copy(themeMode = next))
+                        }) {
+                            Icon(
+                                imageVector = if (isDark) Icons.Rounded.LightMode else Icons.Rounded.DarkMode,
+                                contentDescription = "تبديل المظهر",
+                                tint = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
                     }
                 }
             }
         }
+    ) {
+        Surface(
+            modifier = Modifier.fillMaxSize(),
+            color = MaterialTheme.colorScheme.background
+        ) {
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .windowInsetsPadding(WindowInsets.safeDrawing)
+            ) {
+                AnimatedContent(
+                    targetState = selectedTab,
+                    transitionSpec = { fadeIn(tween(150)) togetherWith fadeOut(tween(120)) },
+                    label = "screenTransition",
+                    modifier = Modifier.fillMaxSize()
+                ) { tab ->
+                    when (tab) {
+                        MainTab.CHAT -> ChatScreen(
+                            settings = settings,
+                            collections = collections,
+                            messages = messages,
+                            collectionFilterId = chatCollectionFilterId,
+                            strictMode = chatStrictMode,
+                            isSending = isSending,
+                            isVoiceRunning = isVoiceRunning,
+                            streamingText = streamingText,
+                            streamingSources = streamingSources,
+                            onOpenDrawer = ::openDrawer,
+                            onSelectCollectionFilter = vm::setChatCollectionFilter,
+                            onToggleStrictMode = vm::setChatStrictMode,
+                            onSend = { vm.sendChatMessage(it) },
+                            onStopGeneration = vm::stopGeneration,
+                            onRegenerate = vm::regenerateReply,
+                            onNewChat = vm::startNewChat,
+                            onOpenSource = vm::openItemById,
+                            onExecuteAction = vm::executeNikoAction,
+                            onSaveMessageToVault = vm::saveMessageToKnowledge,
+                            onOpenAddSheet = { showAddSheet = true },
+                            onOpenSettings = { vm.selectTab(MainTab.SETTINGS) },
+                            onCopied = vm::showToast,
+                            onVoiceError = vm::showToast
+                        )
+
+                        MainTab.LIBRARY -> Column(Modifier.fillMaxSize()) {
+                            SubScreenTopBar(
+                                onOpenDrawer = ::openDrawer,
+                                onBackToChat = { vm.selectTab(MainTab.CHAT) }
+                            )
+                            Box(Modifier.weight(1f)) {
+                                LibraryScreen(
+                                    items = filteredItems,
+                                    collections = collections,
+                                    query = libraryQuery,
+                                    selectedCollectionId = libraryCollectionId,
+                                    selectedSourceType = librarySourceFilter,
+                                    sortOrder = librarySort,
+                                    pendingCount = vaultStats.pendingItems + vaultStats.errorItems,
+                                    onQueryChange = vm::setLibraryQuery,
+                                    onSelectCollection = vm::setLibraryCollection,
+                                    onSelectSourceType = vm::setLibrarySourceFilter,
+                                    onSelectSort = vm::setLibrarySort,
+                                    onItemClick = vm::openItem,
+                                    onTogglePin = vm::togglePin,
+                                    onMoveItem = vm::moveItemToCollection,
+                                    onRetryItem = vm::retryExtraction,
+                                    onDeleteItem = vm::deleteItem,
+                                    onProcessPending = vm::processAllPending,
+                                    onAddClick = { showAddSheet = true },
+                                    onCopied = { vm.showToast("تم النسخ") }
+                                )
+                            }
+                        }
+
+                        MainTab.NIKO -> Column(Modifier.fillMaxSize()) {
+                            SubScreenTopBar(
+                                onOpenDrawer = ::openDrawer,
+                                onBackToChat = { vm.selectTab(MainTab.CHAT) }
+                            )
+                            Box(Modifier.weight(1f)) {
+                                NikoHubScreen(
+                                    settings = settings,
+                                    people = people,
+                                    recentEvents = recentEvents,
+                                    isVoiceRunning = isVoiceRunning,
+                                    voiceStatusText = voiceStatusText,
+                                    voiceLastHeard = voiceLastHeard,
+                                    rootStatusText = rootStatusText,
+                                    onSaveSettings = vm::updateSettings,
+                                    onToggleAlwaysOnVoice = vm::setAlwaysOnVoice,
+                                    onSavePerson = vm::savePerson,
+                                    onDeletePerson = vm::deletePerson,
+                                    onClearEvents = vm::clearCapturedEvents,
+                                    onSyncContacts = vm::syncContacts,
+                                    onSyncCallLog = vm::syncCallLog,
+                                    onSyncSms = vm::syncSms,
+                                    onSyncCalendar = vm::syncCalendar,
+                                    onCheckRoot = vm::checkRoot,
+                                    onScanRootFolder = vm::scanRootFolder,
+                                    onToast = vm::showToast
+                                )
+                            }
+                        }
+
+                        MainTab.COLLECTIONS -> Column(Modifier.fillMaxSize()) {
+                            SubScreenTopBar(
+                                onOpenDrawer = ::openDrawer,
+                                onBackToChat = { vm.selectTab(MainTab.CHAT) }
+                            )
+                            Box(Modifier.weight(1f)) {
+                                CollectionsScreen(
+                                    collections = collections,
+                                    allItems = allItems,
+                                    onCreateCollection = vm::addCollection,
+                                    onUpdateCollection = vm::updateCollection,
+                                    onDeleteCollection = vm::deleteCollection,
+                                    onOpenInLibrary = vm::openCollectionInLibrary,
+                                    onAskInChat = vm::openCollectionInChat
+                                )
+                            }
+                        }
+
+                        MainTab.SETTINGS -> Column(Modifier.fillMaxSize()) {
+                            SubScreenTopBar(
+                                onOpenDrawer = ::openDrawer,
+                                onBackToChat = { vm.selectTab(MainTab.CHAT) }
+                            )
+                            Box(Modifier.weight(1f)) {
+                                SettingsScreen(
+                                    settings = settings,
+                                    stats = vaultStats,
+                                    connectionTestStatus = connectionTestStatus,
+                                    onSaveSettings = vm::updateSettings,
+                                    onTestConnection = vm::testAiConnection,
+                                    onProcessPending = vm::processAllPending,
+                                    onExportBackup = {
+                                        val stamp = SimpleDateFormat("yyyyMMdd_HHmm", Locale.US).format(Date())
+                                        exportBackupLauncher.launch("alisalah_mind_backup_$stamp.zip")
+                                    },
+                                    onImportBackup = {
+                                        importBackupLauncher.launch(arrayOf("application/zip", "application/octet-stream", "*/*"))
+                                    }
+                                )
+                            }
+                        }
+                    }
+                }
+
+                SnackbarHost(
+                    hostState = snackbarHostState,
+                    modifier = Modifier
+                        .align(Alignment.BottomCenter)
+                        .padding(bottom = 78.dp, start = 16.dp, end = 16.dp)
+                )
+
+                if (isBusy) {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .background(Color.Black.copy(alpha = 0.45f)),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Surface(shape = RoundedCornerShape(24.dp), color = MaterialTheme.colorScheme.surface) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 24.dp, vertical = 18.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                CircularProgressIndicator(modifier = Modifier.size(22.dp), strokeWidth = 2.5.dp)
+                                Spacer(Modifier.width(14.dp))
+                                Text("جارٍ المعالجة...", style = MaterialTheme.typography.titleSmall)
+                            }
+                        }
+                    }
+                }
+            }
         }
     }
 
@@ -424,96 +631,79 @@ private fun MindRootScaffold(vm: MindViewModel) {
     }
 }
 
-private data class NavItem(
-    val tab: MainTab,
-    val label: String,
-    val icon: ImageVector
-)
-
 @Composable
-private fun FloatingOneUiNavBar(
-    selectedTab: MainTab,
-    pendingCount: Int,
-    onSelect: (MainTab) -> Unit,
-    modifier: Modifier = Modifier
+private fun SubScreenTopBar(
+    onOpenDrawer: () -> Unit,
+    onBackToChat: () -> Unit
 ) {
-    val haptic = LocalHapticFeedback.current
-    val items = remember {
-        listOf(
-            NavItem(MainTab.CHAT, "المحادثة", Icons.Rounded.ChatBubbleOutline),
-            NavItem(MainTab.LIBRARY, "المعرفة", Icons.Rounded.LibraryBooks),
-            NavItem(MainTab.NIKO, "نيكو", Icons.Rounded.AutoAwesome),
-            NavItem(MainTab.COLLECTIONS, "الأقسام", Icons.Rounded.Folder),
-            NavItem(MainTab.SETTINGS, "الإعدادات", Icons.Rounded.Settings)
-        )
-    }
-
-    Surface(
-        modifier = modifier.fillMaxWidth(),
-        shape = RoundedCornerShape(32.dp),
-        color = MaterialTheme.colorScheme.surface.copy(alpha = 0.96f),
-        shadowElevation = 10.dp,
-        tonalElevation = 2.dp
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 6.dp, vertical = 2.dp),
+        verticalAlignment = Alignment.CenterVertically
     ) {
+        IconButton(onClick = onOpenDrawer) {
+            Icon(Icons.Rounded.Menu, contentDescription = "القائمة", tint = MaterialTheme.colorScheme.onBackground)
+        }
+        Spacer(Modifier.weight(1f))
         Row(
             modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 8.dp, vertical = 7.dp),
-            horizontalArrangement = Arrangement.SpaceBetween,
+                .clip(RoundedCornerShape(50))
+                .clickable(onClick = onBackToChat)
+                .padding(horizontal = 12.dp, vertical = 6.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
-            items.forEach { item ->
-                val selected = item.tab == selectedTab
-                val bg by animateColorAsState(
-                    targetValue = if (selected) MaterialTheme.colorScheme.primaryContainer else Color.Transparent,
-                    animationSpec = tween(180),
-                    label = "navPillBg"
-                )
-                val fg by animateColorAsState(
-                    targetValue = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
-                    animationSpec = tween(180),
-                    label = "navPillFg"
-                )
-                val interaction = remember { MutableInteractionSource() }
-                Box(
-                    modifier = Modifier
-                        .weight(1f)
-                        .clip(RoundedCornerShape(24.dp))
-                        .background(bg)
-                        .clickable(interactionSource = interaction, indication = null) {
-                            if (!selected) {
-                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                onSelect(item.tab)
-                            }
-                        }
-                        .padding(vertical = 8.dp),
-                    contentAlignment = Alignment.Center
-                ) {
-                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                        Box {
-                            Icon(item.icon, contentDescription = item.label, tint = fg, modifier = Modifier.size(22.dp))
-                            if (item.tab == MainTab.LIBRARY && pendingCount > 0) {
-                                Box(
-                                    modifier = Modifier
-                                        .size(8.dp)
-                                        .align(Alignment.TopEnd)
-                                        .offset(x = 3.dp, y = (-2).dp)
-                                        .clip(CircleShape)
-                                        .background(Color(0xFFFF8F1F))
-                                )
-                            }
-                        }
-                        Spacer(Modifier.height(2.dp))
-                        Text(
-                            text = item.label,
-                            color = fg,
-                            fontSize = 10.sp,
-                            fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
-                            maxLines = 1
-                        )
-                    }
-                }
-            }
+            Text("المحادثة", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.primary)
+            Spacer(Modifier.width(4.dp))
+            Icon(
+                Icons.Rounded.ArrowForward,
+                contentDescription = "رجوع للمحادثة",
+                tint = MaterialTheme.colorScheme.primary,
+                modifier = Modifier.size(18.dp)
+            )
+        }
+    }
+}
+
+@Composable
+private fun DrawerNavRow(
+    icon: ImageVector,
+    label: String,
+    selected: Boolean,
+    badgeText: String? = null,
+    hasAlertDot: Boolean = false,
+    activeDotColor: Color? = null,
+    onClick: () -> Unit
+) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(14.dp))
+            .background(if (selected) MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.65f) else Color.Transparent)
+            .clickable(onClick = onClick)
+            .padding(horizontal = 12.dp, vertical = 11.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Icon(
+            icon,
+            contentDescription = null,
+            tint = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier.size(21.dp)
+        )
+        Spacer(Modifier.width(12.dp))
+        Text(
+            label,
+            style = MaterialTheme.typography.bodyMedium,
+            fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+            color = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface,
+            modifier = Modifier.weight(1f)
+        )
+        if (activeDotColor != null) {
+            Box(Modifier.size(8.dp).clip(CircleShape).background(activeDotColor))
+        } else if (hasAlertDot) {
+            Box(Modifier.size(8.dp).clip(CircleShape).background(Color(0xFFFF8F1F)))
+        } else if (!badgeText.isNullOrBlank()) {
+            Text(badgeText, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
     }
 }

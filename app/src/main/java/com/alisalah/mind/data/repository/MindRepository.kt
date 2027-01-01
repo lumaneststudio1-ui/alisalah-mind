@@ -75,7 +75,7 @@ class MindRepository(
                     content = summary,
                     collectionId = collectionId,
                     sourceType = SourceType.NOTE,
-                    tags = "sms,رسائل,نيكو"
+                    tags = "sms,رسائل,يزن"
                 )
             }
             count
@@ -93,7 +93,7 @@ class MindRepository(
                     content = summary,
                     collectionId = collectionId,
                     sourceType = SourceType.NOTE,
-                    tags = "تقويم,مواعيد,نيكو"
+                    tags = "تقويم,مواعيد,يزن"
                 )
             }
             count

@@ -15,11 +15,11 @@ object RagPromptBuilder {
         customInstructions: String,
         nikoEnabled: Boolean = false
     ): String {
-        val name = assistantName.ifBlank { "نيكو" }
+        val name = assistantName.ifBlank { "يزن" }
         return buildString {
             append("أنت مساعد ذكاء اصطناعي شخصي اسمك «$name». ")
             if (nikoEnabled) {
-                append("تتحدث بدفء وطبيعية كصديق رقمي ذكي وقريب (بأسلوب نيكو)، وتفهم شخصية المستخدم وأسلوب تواصله وعلاقاته. ")
+                append("تتحدث بدفء وطبيعية كصديق رقمي ذكي وقريب (بأسلوب يزن)، وتفهم شخصية المستخدم وأسلوب تواصله وعلاقاته. ")
             } else {
                 append("تتحدث بالعربية الواضحة والمباشرة (وتلتزم بلغة السؤال إن كان بلغة أخرى). ")
             }

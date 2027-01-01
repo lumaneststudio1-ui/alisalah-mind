@@ -31,7 +31,7 @@ class NikoTileService : TileService() {
         val tile = qsTile ?: return
         val running = NikoVoiceService.isRunning.value
         tile.state = if (running) Tile.STATE_ACTIVE else Tile.STATE_INACTIVE
-        tile.label = if (running) "نيكو يستمع" else "نيكو الصوتي"
+        tile.label = if (running) "يزن يستمع" else "يزن الصوتي"
         tile.updateTile()
     }
 }
