@@ -138,50 +138,106 @@ object DeviceContextImporter {
         }
     }
 
-    suspend fun readSafeSmsSummary(context: Context, maxMessages: Int = 80): Result<Pair<Int, String>> =
-        withContext(Dispatchers.IO) {
-            runCatching {
-                val fmt = SimpleDateFormat("yyyy-MM-dd HH:mm", Locale.US)
-                val lines = mutableListOf<String>()
-                var skippedSensitive = 0
-                context.contentResolver.query(
-                    Telephony.Sms.CONTENT_URI,
-                    arrayOf(
-                        Telephony.Sms.ADDRESS,
-                        Telephony.Sms.BODY,
-                        Telephony.Sms.DATE,
-                        Telephony.Sms.TYPE
-                    ),
-                    null,
-                    null,
-                    "${Telephony.Sms.DATE} DESC"
-                )?.use { c ->
-                    val addrIdx = c.getColumnIndexOrThrow(Telephony.Sms.ADDRESS)
-                    val bodyIdx = c.getColumnIndexOrThrow(Telephony.Sms.BODY)
-                    val dateIdx = c.getColumnIndexOrThrow(Telephony.Sms.DATE)
-                    val typeIdx = c.getColumnIndexOrThrow(Telephony.Sms.TYPE)
-                    var read = 0
-                    while (c.moveToNext() && read < maxMessages) {
-                        read++
-                        val addr = c.getString(addrIdx).orEmpty()
-                        val body = c.getString(bodyIdx).orEmpty().replace('\n', ' ').trim()
-                        if (body.isEmpty()) continue
-                        if (PrivacyGuard.containsSensitiveSecret(body)) {
-                            skippedSensitive++
-                            continue
-                        }
-                        val date = c.getLong(dateIdx)
-                        val dir = if (c.getInt(typeIdx) == Telephony.Sms.MESSAGE_TYPE_SENT) "أنا" else addr
-                        lines.add("[${fmt.format(Date(date))}] $dir: ${body.take(200)}")
+    suspend fun readSafeSmsSummary(
+        context: Context,
+        maxMessages: Int = 80,
+        allowRootFallback: Boolean = false
+    ): Result<Pair<Int, String>> = withContext(Dispatchers.IO) {
+        val fmt = SimpleDateFormat("yyyy-MM-dd HH:mm", Locale.US)
+
+        // 1) Try standard ContentResolver first
+        val standardAttempt = runCatching {
+            val lines = mutableListOf<String>()
+            var skippedSensitive = 0
+            context.contentResolver.query(
+                Telephony.Sms.CONTENT_URI,
+                arrayOf(
+                    Telephony.Sms.ADDRESS,
+                    Telephony.Sms.BODY,
+                    Telephony.Sms.DATE,
+                    Telephony.Sms.TYPE
+                ),
+                null,
+                null,
+                "${Telephony.Sms.DATE} DESC"
+            )?.use { c ->
+                val addrIdx = c.getColumnIndexOrThrow(Telephony.Sms.ADDRESS)
+                val bodyIdx = c.getColumnIndexOrThrow(Telephony.Sms.BODY)
+                val dateIdx = c.getColumnIndexOrThrow(Telephony.Sms.DATE)
+                val typeIdx = c.getColumnIndexOrThrow(Telephony.Sms.TYPE)
+                var read = 0
+                while (c.moveToNext() && read < maxMessages) {
+                    read++
+                    val addr = c.getString(addrIdx).orEmpty()
+                    val body = c.getString(bodyIdx).orEmpty().replace('\n', ' ').trim()
+                    if (body.isEmpty()) continue
+                    if (PrivacyGuard.containsSensitiveSecret(body)) {
+                        skippedSensitive++
+                        continue
                     }
+                    val date = c.getLong(dateIdx)
+                    val dir = if (c.getInt(typeIdx) == Telephony.Sms.MESSAGE_TYPE_SENT) "أنا" else addr
+                    lines.add("[${fmt.format(Date(date))}] $dir: ${body.take(200)}")
                 }
-                val text = buildString {
-                    append("ملخص أحدث الرسائل النصية (تم حجب $skippedSensitive رسالة حساسة/OTP تلقائياً):\n\n")
-                    append(lines.joinToString("\n"))
-                }
-                lines.size to text
+            }
+            lines.size to buildSmsSummaryText(lines, skippedSensitive)
+        }
+
+        if (standardAttempt.isSuccess) return@withContext standardAttempt
+
+        // 2) Android 16 / Lunaris AOSP sms_restricted view bug workaround via safe root read (if enabled)
+        if (allowRootFallback) {
+            val rootRaw = RootBridge.querySmsViaRoot(maxMessages)
+            if (!rootRaw.isNullOrBlank()) {
+                val (count, summary) = parseContentQuerySmsOutput(rootRaw, maxMessages)
+                return@withContext Result.success(count to summary)
             }
         }
+
+        val err = standardAttempt.exceptionOrNull()?.message.orEmpty()
+        val friendly = if (err.contains("contains_otp", true) || err.contains("sms_restricted", true) || err.contains("SQLITE_ERROR", true)) {
+            "نظام Android 16 يقيّد قراءة SMS المباشرة (خطأ sms_restricted). فعّل خيار «الروت الاختياري» بالأسفل ثم أعد الضغط على مزامنة SMS."
+        } else {
+            "تعذر قراءة الرسائل: ${err.take(120)}"
+        }
+        Result.failure(IllegalStateException(friendly))
+    }
+
+    fun parseContentQuerySmsOutput(rawOutput: String, maxMessages: Int = 80): Pair<Int, String> {
+        val fmt = SimpleDateFormat("yyyy-MM-dd HH:mm", Locale.US)
+        val chunks = rawOutput.split(Regex("(?m)^Row:\\s*\\d+\\s+"))
+            .map { it.trim() }
+            .filter { it.isNotEmpty() }
+            .take(maxMessages)
+
+        val lines = mutableListOf<String>()
+        var skippedSensitive = 0
+        val rowRegex = Regex(
+            "^address=(.*?),\\s*body=(.*),\\s*date=(\\d+),\\s*type=(\\d+)\\s*$",
+            setOf(RegexOption.DOT_MATCHES_ALL)
+        )
+        for (chunk in chunks) {
+            val m = rowRegex.find(chunk) ?: continue
+            val addr = m.groupValues[1].trim()
+            val body = m.groupValues[2].replace('\n', ' ').trim()
+            if (body.isEmpty()) continue
+            if (PrivacyGuard.containsSensitiveSecret(body)) {
+                skippedSensitive++
+                continue
+            }
+            val dateMs = m.groupValues[3].toLongOrNull() ?: 0L
+            val type = m.groupValues[4].toIntOrNull() ?: 1
+            val dir = if (type == 2) "أنا" else addr
+            val dateLabel = if (dateMs > 0L) fmt.format(Date(dateMs)) else ""
+            lines.add("[$dateLabel] $dir: ${body.take(200)}")
+        }
+        return lines.size to buildSmsSummaryText(lines, skippedSensitive)
+    }
+
+    private fun buildSmsSummaryText(lines: List<String>, skippedSensitive: Int): String = buildString {
+        append("ملخص أحدث الرسائل النصية (تم حجب $skippedSensitive رسالة حساسة/OTP تلقائياً):\n\n")
+        append(lines.joinToString("\n"))
+    }
 
     suspend fun readUpcomingCalendarSummary(context: Context, daysAhead: Int = 30): Result<Pair<Int, String>> =
         withContext(Dispatchers.IO) {

@@ -553,7 +553,20 @@ private fun MindRootScaffold(vm: MindViewModel, isDark: Boolean) {
                     modifier = Modifier
                         .align(Alignment.BottomCenter)
                         .padding(bottom = 78.dp, start = 16.dp, end = 16.dp)
-                )
+                ) { data ->
+                    androidx.compose.material3.Snackbar(
+                        containerColor = if (isDark) Color(0xFF2C2C2E) else Color(0xFF1C1C1E),
+                        contentColor = Color.White,
+                        shape = RoundedCornerShape(20.dp)
+                    ) {
+                        Text(
+                            text = data.visuals.message,
+                            style = MaterialTheme.typography.bodyMedium,
+                            maxLines = 4,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                }
 
                 if (isBusy) {
                     Box(

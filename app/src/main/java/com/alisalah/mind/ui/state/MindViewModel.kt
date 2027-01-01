@@ -660,9 +660,12 @@ class MindViewModel(application: Application) : AndroidViewModel(application) {
         viewModelScope.launch {
             _isBusy.value = true
             try {
-                repo.syncSmsToKnowledge(collectionId = 2L).fold(
+                repo.syncSmsToKnowledge(
+                    collectionId = 2L,
+                    allowRootFallback = _settings.value.rootEnabled
+                ).fold(
                     onSuccess = { count -> showToast("تم استيراد $count رسالة SMS آمنة (وحُجبت رموز OTP تلقائياً) ✓") },
-                    onFailure = { showToast("تعذر قراءة الرسائل: ${it.message}") }
+                    onFailure = { showToast(it.message ?: "تعذر قراءة الرسائل") }
                 )
             } finally { _isBusy.value = false }
         }

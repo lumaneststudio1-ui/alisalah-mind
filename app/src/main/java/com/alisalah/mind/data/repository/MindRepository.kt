@@ -64,8 +64,8 @@ class MindRepository(
 
     suspend fun syncCallLog(): Result<Int> = DeviceContextImporter.importCallLogStats(context, dao)
 
-    suspend fun syncSmsToKnowledge(collectionId: Long = 2L): Result<Int> = withContext(Dispatchers.IO) {
-        DeviceContextImporter.readSafeSmsSummary(context).map { (count, summary) ->
+    suspend fun syncSmsToKnowledge(collectionId: Long = 2L, allowRootFallback: Boolean = false): Result<Int> = withContext(Dispatchers.IO) {
+        DeviceContextImporter.readSafeSmsSummary(context, allowRootFallback = allowRootFallback).map { (count, summary) ->
             val existing = dao.getAllItems().firstOrNull { it.title == "ملخص الرسائل النصية (SMS)" }
             if (existing != null) {
                 updateItem(existing.copy(content = summary, collectionId = collectionId))

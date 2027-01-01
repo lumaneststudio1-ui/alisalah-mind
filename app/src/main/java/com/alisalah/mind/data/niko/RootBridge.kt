@@ -36,6 +36,18 @@ object RootBridge {
     }
 
     /**
+     * Workaround for Android 16 sms_restricted view bug when user explicitly enabled root mode.
+     * Caller MUST filter sensitive OTP/password rows via [PrivacyGuard.containsSensitiveSecret].
+     */
+    suspend fun querySmsViaRoot(maxMessages: Int = 80): String? = withContext(Dispatchers.IO) {
+        val safeCap = maxMessages.coerceIn(1, 200)
+        val (code, out) = execSu(
+            "content query --uri content://sms --projection address:body:date:type --sort \"date DESC\" 2>/dev/null | head -n ${safeCap * 6}"
+        )
+        if (code == 0 && out.contains("Row:")) out else null
+    }
+
+    /**
      * Reads safe text-based files inside a user-approved folder path via root.
      * Strictly enforced through [PrivacyGuard.isSafeRootScanPath] and [PrivacyGuard.isSafeRootFileName].
      */

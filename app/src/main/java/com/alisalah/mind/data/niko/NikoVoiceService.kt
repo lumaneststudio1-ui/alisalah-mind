@@ -151,16 +151,20 @@ class NikoVoiceService : Service() {
 
     private fun startListeningCycle() {
         if (destroyed || isPaused || isSpeaking || isThinking) return
-        if (!SpeechRecognizer.isRecognitionAvailable(this)) {
-            _statusText.value = "خدمة التعرّف على الصوت غير متاحة على الجهاز"
-            updateNotification("التعرّف الصوتي غير متاح")
-            return
-        }
         mainHandler.post {
             if (destroyed || isPaused || isSpeaking || isThinking) return@post
             stopRecognizer()
             runCatching {
-                val sr = SpeechRecognizer.createSpeechRecognizer(this)
+                val sr = if (SpeechRecognizer.isRecognitionAvailable(this)) {
+                    SpeechRecognizer.createSpeechRecognizer(this)
+                } else {
+                    val compName = android.provider.Settings.Secure.getString(
+                        contentResolver,
+                        "voice_recognition_service"
+                    )?.let { android.content.ComponentName.unflattenFromString(it) }
+                    if (compName != null) SpeechRecognizer.createSpeechRecognizer(this, compName)
+                    else SpeechRecognizer.createSpeechRecognizer(this)
+                }
                 sr.setRecognitionListener(listener)
                 val intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
                     putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
@@ -172,7 +176,8 @@ class NikoVoiceService : Service() {
                 recognizer = sr
                 sr.startListening(intent)
             }.onFailure {
-                scheduleRestart(2500L)
+                _statusText.value = "تعذر تشغيل الميكروفون: ${it.message ?: "أعد المحاولة"}"
+                scheduleRestart(3000L)
             }
         }
     }

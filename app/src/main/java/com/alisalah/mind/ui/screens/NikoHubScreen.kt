@@ -51,6 +51,7 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -59,6 +60,9 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalLifecycleOwner
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -119,8 +123,24 @@ fun NikoHubScreen(
     val teal = oneUiBadgeColors("teal")
     val red = oneUiBadgeColors("red")
 
-    val notifGranted = remember(recentEvents.size, settings.notifCaptureEnabled) {
-        MindNotificationService.isPermissionGranted(context)
+    val lifecycleOwner = LocalLifecycleOwner.current
+    var notifGranted by remember { mutableStateOf(MindNotificationService.isPermissionGranted(context)) }
+    var ignoringBattery by remember {
+        mutableStateOf(
+            context.getSystemService(PowerManager::class.java)
+                ?.isIgnoringBatteryOptimizations(context.packageName) == true
+        )
+    }
+    DisposableEffect(lifecycleOwner) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_RESUME) {
+                notifGranted = MindNotificationService.isPermissionGranted(context)
+                ignoringBattery = context.getSystemService(PowerManager::class.java)
+                    ?.isIgnoringBatteryOptimizations(context.packageName) == true
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
     }
 
     var editingPerson by remember { mutableStateOf<PersonProfileEntity?>(null) }
@@ -331,8 +351,6 @@ fun NikoHubScreen(
                     )
                 }
                 Spacer(Modifier.height(12.dp))
-                val pm = context.getSystemService(PowerManager::class.java)
-                val ignoringBattery = pm?.isIgnoringBatteryOptimizations(context.packageName) == true
                 OneUiPillButton(
                     text = if (ignoringBattery) "البطارية مستثناة (ممتاز للعمل 24 ساعة ✓)" else "استثناء من توفير البطارية",
                     leadingIcon = Icons.Rounded.BatteryChargingFull,
