@@ -169,7 +169,7 @@ object AppIntegrationHelper {
         RegexOption.IGNORE_CASE
     )
     private val FAKE_OPEN_APP_JSON_REGEX = Regex(
-        "(?:```(?:json)?\\s*)?\\{\\s*\"type\"\\s*:\\s*\"open_app\"\\s*,\\s*\"(?:app|app_name|package)\"\\s*:\\s*\"([^\"]+)\"\\s*}(?:\\s*```)?",
+        "(?:```(?:json)?\\s*)?\\{\\s*\"type\"\\s*:\\s*\"open_app\"\\s*,\\s*\"(?:app|app_name|package)\"\\s*:\\s*\"([^\"]+)\"\\s*\\}(?:\\s*```)?",
         setOf(RegexOption.IGNORE_CASE, RegexOption.DOT_MATCHES_ALL)
     )
 
