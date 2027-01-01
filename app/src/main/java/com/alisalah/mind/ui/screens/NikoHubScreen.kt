@@ -69,7 +69,9 @@ import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
 import com.alisalah.mind.data.local.AppSettingsState
 import com.alisalah.mind.data.local.CapturedEventEntity
+import com.alisalah.mind.data.local.FileCatalogEntity
 import com.alisalah.mind.data.local.PersonProfileEntity
+import com.alisalah.mind.data.niko.FileCatalogSearcher
 import com.alisalah.mind.data.niko.MindNotificationService
 import com.alisalah.mind.ui.components.formatRelativeDate
 import com.alisalah.mind.ui.theme.GalaxyAiBadge
@@ -101,6 +103,8 @@ fun NikoHubScreen(
     voiceStatusText: String,
     voiceLastHeard: String,
     rootStatusText: String?,
+    fileCatalogCount: Int,
+    catalogSearchResults: List<FileCatalogEntity>,
     onSaveSettings: (AppSettingsState) -> Unit,
     onToggleAlwaysOnVoice: (Boolean) -> Unit,
     onSavePerson: (PersonProfileEntity) -> Unit,
@@ -111,6 +115,8 @@ fun NikoHubScreen(
     onSyncSms: () -> Unit,
     onSyncCalendar: () -> Unit,
     onCheckRoot: () -> Unit,
+    onIndexFullStorage: () -> Unit,
+    onSearchCatalog: (String) -> Unit,
     onScanRootFolder: (String) -> Unit,
     onToast: (String) -> Unit
 ) {
@@ -595,11 +601,68 @@ fun NikoHubScreen(
                 )
             }
             if (settings.rootEnabled) {
+                var catalogQuery by remember { mutableStateOf("") }
+                val clipboard = androidx.compose.ui.platform.LocalClipboardManager.current
+                Spacer(Modifier.height(12.dp))
+                OneUiPillButton(
+                    text = if (fileCatalogCount > 0) "تحديث فهرس الذاكرة الكاملة ($fileCatalogCount ملف)"
+                    else "فهرسة الذاكرة الكاملة (/sdcard)",
+                    leadingIcon = Icons.Rounded.FolderOpen,
+                    accentColor = OneUiBlue,
+                    onClick = onIndexFullStorage,
+                    modifier = Modifier.fillMaxWidth()
+                )
+                if (fileCatalogCount > 0) {
+                    Spacer(Modifier.height(8.dp))
+                    OutlinedTextField(
+                        value = catalogQuery,
+                        onValueChange = {
+                            catalogQuery = it
+                            onSearchCatalog(it)
+                        },
+                        label = { Text("ابحث فوراً في ملفات الذاكرة (اسم أو صيغة)") },
+                        placeholder = { Text("مثال: pdf أو hisabati أو apk") },
+                        singleLine = true,
+                        shape = RoundedCornerShape(16.dp),
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                    if (catalogSearchResults.isNotEmpty()) {
+                        Spacer(Modifier.height(6.dp))
+                        catalogSearchResults.take(8).forEach { f ->
+                            Column(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clickable {
+                                        clipboard.setText(androidx.compose.ui.text.AnnotatedString(f.path))
+                                        onToast("تم نسخ مسار الملف ✓")
+                                    }
+                                    .padding(vertical = 5.dp)
+                            ) {
+                                Text(
+                                    text = "${f.name}  (${FileCatalogSearcher.formatSize(f.sizeBytes)})",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    fontWeight = FontWeight.SemiBold,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                                Text(
+                                    text = f.path,
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                        }
+                    }
+                }
+                Spacer(Modifier.height(10.dp))
+                OneUiSettingsDivider(startPadding = 0.dp)
                 Spacer(Modifier.height(10.dp))
                 OutlinedTextField(
                     value = settings.rootScanPath,
                     onValueChange = { onSaveSettings(settings.copy(rootScanPath = it)) },
-                    label = { Text("مسار المجلد النصي المراد فهرسته") },
+                    label = { Text("استيراد محتوى النصوص من مجلد (اختياري)") },
                     singleLine = true,
                     shape = RoundedCornerShape(16.dp),
                     modifier = Modifier.fillMaxWidth()
@@ -613,9 +676,9 @@ fun NikoHubScreen(
                         modifier = Modifier.weight(1f)
                     )
                     OneUiPillButton(
-                        text = "فهرسة المجلد",
+                        text = "استيراد النصوص",
                         leadingIcon = Icons.Rounded.FolderOpen,
-                        accentColor = OneUiBlue,
+                        filled = false,
                         onClick = { onScanRootFolder(settings.rootScanPath) },
                         modifier = Modifier.weight(1f)
                     )

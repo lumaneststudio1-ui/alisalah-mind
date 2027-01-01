@@ -14,6 +14,7 @@ import com.alisalah.mind.data.local.ChatMessageEntity
 import com.alisalah.mind.data.local.ChatSessionEntity
 import com.alisalah.mind.data.local.CitedSource
 import com.alisalah.mind.data.local.CollectionEntity
+import com.alisalah.mind.data.local.FileCatalogEntity
 import com.alisalah.mind.data.local.ItemStatus
 import com.alisalah.mind.data.local.KnowledgeItemEntity
 import com.alisalah.mind.data.local.MessageRole
@@ -127,6 +128,12 @@ class MindViewModel(application: Application) : AndroidViewModel(application) {
 
     private val _rootStatusText = MutableStateFlow<String?>(null)
     val rootStatusText: StateFlow<String?> = _rootStatusText.asStateFlow()
+
+    val fileCatalogCount: StateFlow<Int> = repo.fileCatalogCountFlow
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), 0)
+
+    private val _catalogSearchResults = MutableStateFlow<List<FileCatalogEntity>>(emptyList())
+    val catalogSearchResults: StateFlow<List<FileCatalogEntity>> = _catalogSearchResults.asStateFlow()
 
     val isVoiceRunning: StateFlow<Boolean> = NikoVoiceService.isRunning
     val voiceStatusText: StateFlow<String> = NikoVoiceService.statusText
@@ -697,8 +704,8 @@ class MindViewModel(application: Application) : AndroidViewModel(application) {
             try {
                 repo.scanRootFolderToKnowledge(path).fold(
                     onSuccess = { count ->
-                        _rootStatusText.value = "تمت فهرسة $count ملف نصي آمن من المجلد ✓"
-                        showToast("تمت فهرسة $count ملف نصي آمن ✓")
+                        _rootStatusText.value = "تمت فهرسة محتوى $count ملف نصي آمن ✓"
+                        showToast("تمت فهرسة محتوى $count ملف نصي آمن ✓")
                     },
                     onFailure = {
                         _rootStatusText.value = "⚠ ${it.message}"
@@ -706,6 +713,33 @@ class MindViewModel(application: Application) : AndroidViewModel(application) {
                     }
                 )
             } finally { _isBusy.value = false }
+        }
+    }
+
+    fun indexFullStorageCatalog() {
+        viewModelScope.launch {
+            _isBusy.value = true
+            _rootStatusText.value = "جارٍ فهرسة كل ملفات الذاكرة الداخلية..."
+            try {
+                repo.indexFullStorageCatalog("/storage/emulated/0").fold(
+                    onSuccess = { count ->
+                        _rootStatusText.value = "تمت فهرسة $count ملف في الذاكرة الكاملة بنجاح ✓"
+                        showToast("تمت فهرسة $count ملف بنجاح ✓")
+                        _catalogSearchResults.value = repo.searchFileCatalog("", limit = 10)
+                    },
+                    onFailure = {
+                        _rootStatusText.value = "⚠ ${it.message}"
+                        showToast(it.message ?: "تعذرت فهرسة الذاكرة")
+                    }
+                )
+            } finally { _isBusy.value = false }
+        }
+    }
+
+    fun searchCatalog(query: String) {
+        viewModelScope.launch {
+            _catalogSearchResults.value = if (query.isBlank()) emptyList()
+            else repo.searchFileCatalog(query, limit = 20)
         }
     }
 

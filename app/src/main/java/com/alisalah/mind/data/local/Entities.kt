@@ -205,3 +205,17 @@ data class CapturedEventEntity(
     val messageText: String,
     val timestamp: Long = System.currentTimeMillis()
 )
+
+@Entity(
+    tableName = "file_catalog",
+    indices = [Index("normalizedName"), Index("ext"), Index("modifiedEpochMs")]
+)
+data class FileCatalogEntity(
+    @PrimaryKey val path: String,
+    val name: String,
+    val normalizedName: String,
+    val ext: String,
+    val parentDir: String,
+    val sizeBytes: Long,
+    val modifiedEpochMs: Long
+)

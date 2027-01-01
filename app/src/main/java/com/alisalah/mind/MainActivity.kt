@@ -170,6 +170,8 @@ private fun MindRootScaffold(vm: MindViewModel, isDark: Boolean) {
     val voiceStatusText by vm.voiceStatusText.collectAsState()
     val voiceLastHeard by vm.voiceLastHeard.collectAsState()
     val rootStatusText by vm.rootStatusText.collectAsState()
+    val fileCatalogCount by vm.fileCatalogCount.collectAsState()
+    val catalogSearchResults by vm.catalogSearchResults.collectAsState()
 
     var showAddSheet by remember { mutableStateOf(false) }
     var showAudioDialog by remember { mutableStateOf(false) }
@@ -488,6 +490,8 @@ private fun MindRootScaffold(vm: MindViewModel, isDark: Boolean) {
                                     voiceStatusText = voiceStatusText,
                                     voiceLastHeard = voiceLastHeard,
                                     rootStatusText = rootStatusText,
+                                    fileCatalogCount = fileCatalogCount,
+                                    catalogSearchResults = catalogSearchResults,
                                     onSaveSettings = vm::updateSettings,
                                     onToggleAlwaysOnVoice = vm::setAlwaysOnVoice,
                                     onSavePerson = vm::savePerson,
@@ -498,6 +502,8 @@ private fun MindRootScaffold(vm: MindViewModel, isDark: Boolean) {
                                     onSyncSms = vm::syncSms,
                                     onSyncCalendar = vm::syncCalendar,
                                     onCheckRoot = vm::checkRoot,
+                                    onIndexFullStorage = vm::indexFullStorageCatalog,
+                                    onSearchCatalog = vm::searchCatalog,
                                     onScanRootFolder = vm::scanRootFolder,
                                     onToast = vm::showToast
                                 )

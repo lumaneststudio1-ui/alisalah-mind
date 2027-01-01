@@ -16,9 +16,10 @@ import androidx.sqlite.db.SupportSQLiteDatabase
         ChatSessionEntity::class,
         ChatMessageEntity::class,
         PersonProfileEntity::class,
-        CapturedEventEntity::class
+        CapturedEventEntity::class,
+        FileCatalogEntity::class
     ],
-    version = 2,
+    version = 3,
     exportSchema = false
 )
 @TypeConverters(Converters::class)
@@ -71,6 +72,28 @@ abstract class MindDatabase : RoomDatabase() {
             }
         }
 
+        val MIGRATION_2_3 = object : Migration(2, 3) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS `file_catalog` (
+                        `path` TEXT NOT NULL,
+                        `name` TEXT NOT NULL,
+                        `normalizedName` TEXT NOT NULL,
+                        `ext` TEXT NOT NULL,
+                        `parentDir` TEXT NOT NULL,
+                        `sizeBytes` INTEGER NOT NULL,
+                        `modifiedEpochMs` INTEGER NOT NULL,
+                        PRIMARY KEY(`path`)
+                    )
+                    """.trimIndent()
+                )
+                db.execSQL("CREATE INDEX IF NOT EXISTS `index_file_catalog_normalizedName` ON `file_catalog` (`normalizedName`)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS `index_file_catalog_ext` ON `file_catalog` (`ext`)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS `index_file_catalog_modifiedEpochMs` ON `file_catalog` (`modifiedEpochMs`)")
+            }
+        }
+
         fun getInstance(context: Context): MindDatabase {
             return INSTANCE ?: synchronized(this) {
                 INSTANCE ?: Room.databaseBuilder(
@@ -78,7 +101,7 @@ abstract class MindDatabase : RoomDatabase() {
                     MindDatabase::class.java,
                     "alisalah_mind.db"
                 )
-                    .addMigrations(MIGRATION_1_2)
+                    .addMigrations(MIGRATION_1_2, MIGRATION_2_3)
                     .addCallback(object : Callback() {
                         override fun onCreate(db: SupportSQLiteDatabase) {
                             super.onCreate(db)

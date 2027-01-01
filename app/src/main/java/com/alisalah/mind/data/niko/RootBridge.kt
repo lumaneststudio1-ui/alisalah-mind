@@ -48,6 +48,38 @@ object RootBridge {
     }
 
     /**
+     * Indexes the ENTIRE phone storage (/storage/emulated/0) metadata in a few seconds
+     * using Toybox `find -printf` (fast, safe, metadata-only: size, mtime, path).
+     */
+    suspend fun scanFullStorageCatalog(
+        rootDir: String = "/storage/emulated/0",
+        maxDepth: Int = 7
+    ): Result<List<com.alisalah.mind.data.local.FileCatalogEntity>> = withContext(Dispatchers.IO) {
+        val safeRoot = when {
+            rootDir.trim() == "/sdcard" || rootDir.trim() == "/sdcard/" -> "/storage/emulated/0"
+            rootDir.trim().isEmpty() -> "/storage/emulated/0"
+            else -> rootDir.trim().trimEnd('/')
+        }
+        if (!PrivacyGuard.isSafeRootScanPath(safeRoot)) {
+            return@withContext Result.failure(
+                SecurityException("مسار غير مسموح به — اختر /sdcard أو مجلداً داخله.")
+            )
+        }
+        val escaped = safeRoot.replace("'", "'\\''")
+        val cmd = "find '$escaped' -maxdepth $maxDepth " +
+            "\\( -name '.thumbnails' -o -name 'code_cache' -o -name 'cache' -o -name '.trash' \\) -prune " +
+            "-o -type f -printf '%s\\t%T@\\t%p\\n' 2>/dev/null"
+        val (code, out) = execSu(cmd)
+        if (code != 0 && out.isBlank()) {
+            return@withContext Result.failure(
+                IllegalStateException("تعذر فهرسة الذاكرة بالروت — تأكد من منح صلاحية su للتطبيق.")
+            )
+        }
+        val entries = FileCatalogSearcher.parseFindPrintfOutput(out)
+        Result.success(entries)
+    }
+
+    /**
      * Reads safe text-based files inside a user-approved folder path via root.
      * Strictly enforced through [PrivacyGuard.isSafeRootScanPath] and [PrivacyGuard.isSafeRootFileName].
      */

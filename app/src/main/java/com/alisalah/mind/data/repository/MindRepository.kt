@@ -18,9 +18,11 @@ import com.alisalah.mind.data.local.KnowledgeItemEntity
 import com.alisalah.mind.data.local.MessageRole
 import com.alisalah.mind.data.local.MindDao
 import com.alisalah.mind.data.local.CapturedEventEntity
+import com.alisalah.mind.data.local.FileCatalogEntity
 import com.alisalah.mind.data.local.PersonProfileEntity
 import com.alisalah.mind.data.local.SourceType
 import com.alisalah.mind.data.niko.DeviceContextImporter
+import com.alisalah.mind.data.niko.FileCatalogSearcher
 import com.alisalah.mind.data.niko.NikoContextBuilder
 import com.alisalah.mind.data.niko.RootBridge
 import com.alisalah.mind.data.rag.ArabicTextNormalizer
@@ -42,6 +44,24 @@ class MindRepository(
     val chunkCountFlow: Flow<Int> = dao.observeChunkCount()
     val peopleFlow: Flow<List<PersonProfileEntity>> = dao.observePeople()
     val recentEventsFlow: Flow<List<CapturedEventEntity>> = dao.observeRecentEvents()
+    val fileCatalogCountFlow: Flow<Int> = dao.observeFileCatalogCount()
+
+    suspend fun indexFullStorageCatalog(rootDir: String = "/storage/emulated/0"): Result<Int> =
+        withContext(Dispatchers.IO) {
+            RootBridge.scanFullStorageCatalog(rootDir).map { files ->
+                dao.clearFileCatalog()
+                files.chunked(400).forEach { batch ->
+                    dao.insertCatalogFiles(batch)
+                }
+                files.size
+            }
+        }
+
+    suspend fun searchFileCatalog(query: String, limit: Int = 25): List<FileCatalogEntity> =
+        withContext(Dispatchers.IO) {
+            val all = dao.getAllCatalogFiles()
+            FileCatalogSearcher.search(query, all, limit = limit)
+        }
 
     // --- Niko People & Device Context ---
     suspend fun savePerson(person: PersonProfileEntity): Long = withContext(Dispatchers.IO) {
@@ -674,8 +694,8 @@ class MindRepository(
             return@withContext
         }
 
-        // 3) Build Niko personal context (safe, selective, local-first)
-        val nikoContext = if (settings.nikoEnabled) {
+        // 3) Build Yazan personal context + instant full-storage file catalog search
+        val nikoBase = if (settings.nikoEnabled) {
             val people = dao.getAllPeople()
             val events = dao.getRecentEvents(40)
             val deviceSummary = if (settings.rootEnabled) RootBridge.readDeviceStatusSummary() else null
@@ -687,6 +707,16 @@ class MindRepository(
                 deviceSummary = deviceSummary
             )
         } else ""
+
+        val catalogContext = if (FileCatalogSearcher.shouldInjectCatalogContext(cleanQuestion)) {
+            val allFiles = dao.getAllCatalogFiles()
+            if (allFiles.isNotEmpty()) {
+                val hits = FileCatalogSearcher.search(cleanQuestion, allFiles, limit = 15)
+                FileCatalogSearcher.formatCatalogContextForAi(cleanQuestion, hits, allFiles.size)
+            } else ""
+        } else ""
+
+        val nikoContext = listOf(nikoBase, catalogContext).filter { it.isNotBlank() }.joinToString("\n")
 
         // 4) Strict mode zero-source guard (skip if Niko context itself carries relevant info)
         if (strictMode && retrieved.isEmpty() && nikoContext.isBlank()) {

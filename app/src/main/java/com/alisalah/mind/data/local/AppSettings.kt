@@ -35,7 +35,7 @@ data class AppSettingsState(
     val notifCaptureEnabled: Boolean = false,
     val allowedNotifPackages: Set<String> = PrivacyGuard.DEFAULT_ALLOWED_MESSAGING_PACKAGES,
     val rootEnabled: Boolean = false,
-    val rootScanPath: String = "/sdcard/Documents",
+    val rootScanPath: String = "/sdcard/Download",
     // 24/7 Always-On Voice Assistant
     val alwaysOnVoiceEnabled: Boolean = false,
     val wakeWords: String = "يا يزن, يزن, يا عقلي, عقلي",
@@ -123,7 +123,7 @@ class AppSettingsStore(context: Context) {
             notifCaptureEnabled = prefs.getBoolean(KEY_NOTIF_CAPTURE, false),
             allowedNotifPackages = allowedPkgs,
             rootEnabled = prefs.getBoolean(KEY_ROOT_ENABLED, false),
-            rootScanPath = prefs.getString(KEY_ROOT_SCAN_PATH, "/sdcard/Documents").orEmpty().ifBlank { "/sdcard/Documents" },
+            rootScanPath = prefs.getString(KEY_ROOT_SCAN_PATH, "/sdcard/Download").orEmpty().ifBlank { "/sdcard/Download" },
             alwaysOnVoiceEnabled = prefs.getBoolean(KEY_VOICE_24H, false),
             wakeWords = migratedWakeWords,
             voiceAutoSpeakReply = prefs.getBoolean(KEY_VOICE_AUTO_SPEAK, true),
@@ -151,7 +151,7 @@ class AppSettingsStore(context: Context) {
             .putBoolean(KEY_NOTIF_CAPTURE, state.notifCaptureEnabled)
             .putStringSet(KEY_ALLOWED_NOTIF_PKGS, state.allowedNotifPackages)
             .putBoolean(KEY_ROOT_ENABLED, state.rootEnabled)
-            .putString(KEY_ROOT_SCAN_PATH, state.rootScanPath.trim().ifBlank { "/sdcard/Documents" })
+            .putString(KEY_ROOT_SCAN_PATH, state.rootScanPath.trim().ifBlank { "/sdcard/Download" })
             .putBoolean(KEY_VOICE_24H, state.alwaysOnVoiceEnabled)
             .putString(KEY_WAKE_WORDS, state.wakeWords.trim().ifBlank { "يا يزن, يزن, يا عقلي, عقلي" })
             .putBoolean(KEY_VOICE_AUTO_SPEAK, state.voiceAutoSpeakReply)

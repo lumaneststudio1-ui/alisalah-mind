@@ -76,4 +76,19 @@ object PrivacyGuard {
         val ext = lower.substringAfterLast('.', "")
         return ext in setOf("txt", "md", "markdown", "json", "csv", "tsv", "log", "xml", "html", "htm")
     }
+
+    /**
+     * Metadata-only catalog indexing permits all file types (PDF, APK, ZIP, images, videos, docs...)
+     * while still excluding sensitive keystore/password/seed filenames and blocked banking app paths.
+     */
+    fun isSafeCatalogEntry(path: String, fileName: String): Boolean {
+        val lowerName = fileName.lowercase()
+        if (BLOCKED_FILENAME_TOKENS.any { lowerName.contains(it) }) return false
+        val lowerPath = path.lowercase()
+        if (FORBIDDEN_ROOT_TOKENS.any { lowerPath.contains(it) }) return false
+        if (lowerPath.contains("/android/data/") && BLOCKED_PACKAGE_TOKENS.any { lowerPath.contains(it) }) {
+            return false
+        }
+        return true
+    }
 }

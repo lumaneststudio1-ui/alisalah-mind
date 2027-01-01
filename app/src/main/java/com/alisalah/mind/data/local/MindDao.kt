@@ -161,4 +161,23 @@ interface MindDao {
 
     @Query("DELETE FROM captured_events")
     suspend fun clearCapturedEvents()
+
+    // --- Full Storage File Catalog (Metadata only, safe & instant) ---
+    @Query("SELECT COUNT(*) FROM file_catalog")
+    fun observeFileCatalogCount(): Flow<Int>
+
+    @Query("SELECT * FROM file_catalog ORDER BY modifiedEpochMs DESC LIMIT :limit")
+    suspend fun getRecentCatalogFiles(limit: Int = 20): List<FileCatalogEntity>
+
+    @Query("SELECT * FROM file_catalog ORDER BY sizeBytes DESC LIMIT :limit")
+    suspend fun getLargestCatalogFiles(limit: Int = 20): List<FileCatalogEntity>
+
+    @Query("SELECT * FROM file_catalog")
+    suspend fun getAllCatalogFiles(): List<FileCatalogEntity>
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun insertCatalogFiles(files: List<FileCatalogEntity>)
+
+    @Query("DELETE FROM file_catalog")
+    suspend fun clearFileCatalog()
 }
