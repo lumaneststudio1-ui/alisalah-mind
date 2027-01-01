@@ -5,6 +5,12 @@ import android.content.Intent
 import android.speech.RecognizerIntent
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -152,7 +158,12 @@ fun ChatScreen(
     var showAttachSheet by remember { mutableStateOf(false) }
     var openedSourcesList by remember { mutableStateOf<List<CitedSource>?>(null) }
     var speakingMsgId by remember { mutableStateOf<Long?>(null) }
+    var selectedUserMsgId by remember { mutableStateOf<Long?>(null) }
     val listState = rememberLazyListState()
+
+    LaunchedEffect(messages.firstOrNull()?.sessionId) {
+        selectedUserMsgId = null
+    }
 
     val tts = remember {
         MindTtsManager(
@@ -519,14 +530,30 @@ fun ChatScreen(
                         message = msg,
                         isDark = isDark,
                         isSpeaking = speakingMsgId == msg.id,
+                        isUserActionsExpanded = selectedUserMsgId == msg.id,
+                        isSending = isSending,
                         onOpenSource = onOpenSource,
                         onShowSources = { srcs -> openedSourcesList = srcs },
                         onExecuteAction = onExecuteAction,
+                        onToggleUserActions = {
+                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                            selectedUserMsgId = if (selectedUserMsgId == msg.id) null else msg.id
+                        },
                         onCopy = {
                             val clean = if (msg.role == MessageRole.USER) msg.content
                             else RagPromptBuilder.stripSourceMarkers(NikoActionParser.parse(msg.content).visibleText)
                             clipboard.setText(AnnotatedString(clean))
+                            if (msg.role == MessageRole.USER) selectedUserMsgId = null
                             onCopied("تم النسخ")
+                        },
+                        onResend = {
+                            selectedUserMsgId = null
+                            if (isSending) {
+                                onCopied("انتظر انتهاء الرد الحالي أولاً")
+                            } else {
+                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                onSend(msg.content)
+                            }
                         },
                         onCodeCopied = { onCopied("تم نسخ الكود ✓") },
                         onSaveToVault = {
@@ -668,6 +695,7 @@ fun ChatScreen(
                                         val text = inputText.trim()
                                         if (text.isNotEmpty() || pendingAttachments.isNotEmpty()) {
                                             haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                            selectedUserMsgId = null
                                             inputText = ""
                                             onSend(text)
                                         }
@@ -694,10 +722,14 @@ private fun ChatMessageRow(
     message: ChatMessageEntity,
     isDark: Boolean,
     isSpeaking: Boolean,
+    isUserActionsExpanded: Boolean,
+    isSending: Boolean,
     onOpenSource: (Long) -> Unit,
     onShowSources: (List<CitedSource>) -> Unit,
     onExecuteAction: (NikoAction) -> Unit,
+    onToggleUserActions: () -> Unit,
     onCopy: () -> Unit,
+    onResend: () -> Unit,
     onCodeCopied: () -> Unit,
     onSaveToVault: () -> Unit,
     onToggleSpeak: () -> Unit,
@@ -706,11 +738,12 @@ private fun ChatMessageRow(
     val isUser = message.role == MessageRole.USER
     if (isUser) {
         val bubbleBg = if (isDark) Color(0xFF222328) else Color(0xFFE7EBF2)
-        Row(
+        Column(
             modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.Start
+            horizontalAlignment = Alignment.Start
         ) {
             Surface(
+                onClick = onToggleUserActions,
                 shape = RoundedCornerShape(22.dp),
                 color = bubbleBg,
                 modifier = Modifier.widthIn(max = 310.dp)
@@ -721,6 +754,66 @@ private fun ChatMessageRow(
                     color = MaterialTheme.colorScheme.onBackground,
                     modifier = Modifier.padding(horizontal = 16.dp, vertical = 11.dp)
                 )
+            }
+            AnimatedVisibility(
+                visible = isUserActionsExpanded,
+                enter = fadeIn(tween(140)) + expandVertically(tween(160)),
+                exit = fadeOut(tween(100)) + shrinkVertically(tween(130))
+            ) {
+                Row(
+                    modifier = Modifier.padding(top = 6.dp, start = 4.dp),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Surface(
+                        onClick = onCopy,
+                        shape = RoundedCornerShape(50),
+                        color = MaterialTheme.colorScheme.surfaceContainerHigh
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            Icon(
+                                Icons.Rounded.ContentCopy,
+                                contentDescription = "نسخ",
+                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.size(15.dp)
+                            )
+                            Text(
+                                text = "نسخ",
+                                style = MaterialTheme.typography.labelMedium,
+                                color = MaterialTheme.colorScheme.onSurface
+                            )
+                        }
+                    }
+                    Surface(
+                        onClick = onResend,
+                        shape = RoundedCornerShape(50),
+                        color = MaterialTheme.colorScheme.surfaceContainerHigh
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            Icon(
+                                Icons.Rounded.Refresh,
+                                contentDescription = "إعادة الإرسال",
+                                tint = if (isSending) MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.45f)
+                                else MaterialTheme.colorScheme.primary,
+                                modifier = Modifier.size(16.dp)
+                            )
+                            Text(
+                                text = "إعادة الإرسال",
+                                style = MaterialTheme.typography.labelMedium,
+                                color = if (isSending) MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.45f)
+                                else MaterialTheme.colorScheme.onSurface
+                            )
+                        }
+                    }
+                }
             }
         }
         return
