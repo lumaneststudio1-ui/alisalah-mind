@@ -29,15 +29,23 @@ import com.alisalah.mind.data.niko.FileCatalogSearcher
 import com.alisalah.mind.data.niko.NikoContextBuilder
 import com.alisalah.mind.data.niko.RootBridge
 import com.alisalah.mind.data.rag.ArabicTextNormalizer
+import com.alisalah.mind.data.rag.KnowledgeOrganizer
 import com.alisalah.mind.data.rag.LocalRetriever
 import com.alisalah.mind.data.rag.RagPromptBuilder
 import com.alisalah.mind.data.rag.RetrievedChunk
 import com.alisalah.mind.data.rag.SemanticVectorMath
 import com.alisalah.mind.data.rag.TextChunker
+import com.alisalah.mind.data.rag.VaultOrganizationPlan
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.withContext
 import java.io.File
+
+data class SmartSaveResult(
+    val itemId: Long,
+    val statusMessageAr: String,
+    val wasDuplicate: Boolean = false
+)
 
 data class InlineAttachmentPreview(
     val id: String,
@@ -221,6 +229,164 @@ class MindRepository(
     }
 
     // --- Direct Knowledge Creation / Editing ---
+    suspend fun addTextKnowledgeSmart(
+        title: String,
+        content: String,
+        collectionId: Long,
+        sourceType: SourceType = SourceType.NOTE,
+        tags: String = "",
+        sourceUri: String? = null,
+        autoOrganize: Boolean = true,
+        allowAutoCategorize: Boolean = true
+    ): SmartSaveResult = withContext(Dispatchers.IO) {
+        val cleanContent = content.trim()
+        val cleanTitle = title.trim().ifBlank {
+            cleanContent.lineSequence().firstOrNull()?.take(50)?.ifBlank { "ملاحظة جديدة" } ?: "ملاحظة جديدة"
+        }
+        val collections = dao.getAllCollections()
+
+        if (autoOrganize) {
+            val existingItems = dao.getAllItems()
+            val dupMatch = KnowledgeOrganizer.findDuplicateMatchForNewText(cleanTitle, cleanContent, existingItems)
+            if (dupMatch != null) {
+                val (existing, kind) = dupMatch
+                val incomingDraft = existing.copy(
+                    title = cleanTitle,
+                    content = cleanContent,
+                    tags = tags.trim(),
+                    collectionId = collectionId,
+                    updatedAt = System.currentTimeMillis()
+                )
+                val (keep, drop) = if (cleanContent.length > existing.content.length && !existing.isPinned) {
+                    incomingDraft.copy(id = existing.id, isPinned = existing.isPinned) to existing
+                } else {
+                    existing to incomingDraft
+                }
+                val merged = KnowledgeOrganizer.mergeItems(keep, drop)
+                if (merged.content != existing.content || merged.tags != existing.tags || merged.collectionId != existing.collectionId) {
+                    updateItem(merged)
+                }
+                val msg = if (kind == com.alisalah.mind.data.rag.DuplicateKind.EXACT) {
+                    "هذه المعلومة موجودة مسبقاً — لم يتم تكرارها ✓"
+                } else {
+                    "تم دمج المعلومة مع «${existing.title}» لمنع التكرار ✓"
+                }
+                return@withContext SmartSaveResult(existing.id, msg, wasDuplicate = true)
+            }
+        }
+
+        val finalColId = if (autoOrganize && allowAutoCategorize && collectionId == 1L) {
+            KnowledgeOrganizer.classifyCollectionId(cleanTitle, cleanContent, tags, collections, fallbackCollectionId = 1L)
+        } else collectionId
+
+        val itemId = addTextKnowledge(cleanTitle, cleanContent, finalColId, sourceType, tags, sourceUri)
+        val colName = collections.firstOrNull { it.id == finalColId }?.name
+        val msg = if (finalColId != collectionId && !colName.isNullOrBlank()) {
+            "تم الحفظ والفرز تلقائياً في «$colName» ✓"
+        } else {
+            "تمت الإضافة والفهرسة بنجاح ✓"
+        }
+        SmartSaveResult(itemId, msg, wasDuplicate = false)
+    }
+
+    suspend fun analyzeVaultOrganization(): VaultOrganizationPlan = withContext(Dispatchers.IO) {
+        val items = dao.getAllItems()
+        val collections = dao.getAllCollections()
+        val chunks = dao.getAllChunks()
+        val itemEmbeddings = HashMap<Long, FloatArray>()
+        for (c in chunks) {
+            if (c.embeddingModel == SemanticVectorMath.EMBEDDING_STORAGE_KEY &&
+                c.embeddingBlob != null &&
+                !itemEmbeddings.containsKey(c.itemId)
+            ) {
+                SemanticVectorMath.decodeFloatsLittleEndian(c.embeddingBlob)?.let { vec ->
+                    itemEmbeddings[c.itemId] = vec
+                }
+            }
+        }
+        KnowledgeOrganizer.buildOrganizationPlan(items, collections, itemEmbeddings)
+    }
+
+    suspend fun applyVaultOrganizationPlan(plan: VaultOrganizationPlan): Pair<Int, Int> =
+        withContext(Dispatchers.IO) {
+            var mergedCount = 0
+            val droppedIds = HashSet<Long>()
+            for (dup in plan.duplicates) {
+                if (dup.drop.id in droppedIds) continue
+                val keepNow = dao.getItemById(dup.keep.id) ?: continue
+                val dropNow = dao.getItemById(dup.drop.id) ?: continue
+                val merged = KnowledgeOrganizer.mergeItems(keepNow, dropNow)
+                updateItem(merged)
+                deleteItem(dropNow)
+                droppedIds.add(dropNow.id)
+                mergedCount++
+            }
+            var movedCount = 0
+            for (move in plan.categoryMoves) {
+                if (move.item.id in droppedIds) continue
+                val current = dao.getItemById(move.item.id) ?: continue
+                if (current.collectionId != move.targetCollectionId) {
+                    updateItem(current.copy(collectionId = move.targetCollectionId))
+                    movedCount++
+                }
+            }
+            mergedCount to movedCount
+        }
+
+    suspend fun runAiAutoOrganize(settings: AppSettingsState): Result<Int> =
+        withContext(Dispatchers.IO) {
+            if (!settings.hasActiveCredentials) {
+                return@withContext Result.failure(IllegalStateException("أضف مفتاح API أولاً من الإعدادات"))
+            }
+            if (!FileIngestHelper.isOnline(context)) {
+                return@withContext Result.failure(IllegalStateException("لا يوجد اتصال بالإنترنت حالياً"))
+            }
+            val collections = dao.getAllCollections()
+            val items = dao.getAllItems().filter { it.content.isNotBlank() }.take(40)
+            if (items.isEmpty()) return@withContext Result.success(0)
+
+            val colsText = collections.joinToString("\n") { "- id=${it.id}: ${it.name} (${it.description})" }
+            val itemsText = items.joinToString("\n") {
+                "- itemId=${it.id} | currentCol=${it.collectionId} | title=${it.title.take(60)} | snippet=${it.content.replace('\n', ' ').take(180)}"
+            }
+            val prompt = buildString {
+                append("صنّف العناصر التالية في أنسب قسم من قائمة الأقسام، وحسّن العنوان فقط إن كان مبهماً، واقترح 2-4 وسوم عربية مختصرة مفصولة بفاصلة.\n")
+                append("لا تخترع معرّفات أقسام غير موجودة.\n\n")
+                append("الأقسام المتاحة:\n$colsText\n\n")
+                append("العناصر:\n$itemsText\n\n")
+                append("أعد JSON فقط كمصفوفة بهذا الشكل:\n")
+                append("[{\"itemId\":1,\"collectionId\":2,\"title\":\"عنوان واضح\",\"tags\":\"وسم1,وسم2\"}]")
+            }
+            val provider = AiProviderFactory.createActive(settings)
+            when (val res = provider.generateAnswer(AiAnswerRequest("أنت نظام أرشفة وترتيب معرفة دقيق. أعد JSON صالح فقط بدون شرح.", prompt))) {
+                is AiOutcome.Error -> Result.failure(IllegalStateException(res.messageAr))
+                is AiOutcome.Success -> {
+                    val decisions = KnowledgeOrganizer.parseAiOrganizationJson(
+                        res.value,
+                        collections.map { it.id }.toSet()
+                    )
+                    var updated = 0
+                    for (d in decisions) {
+                        val existing = dao.getItemById(d.itemId) ?: continue
+                        val newCol = d.collectionId ?: existing.collectionId
+                        val newTitle = if (existing.title.length < 10 && !d.suggestedTitle.isNullOrBlank()) {
+                            d.suggestedTitle
+                        } else existing.title
+                        val mergedTags = (existing.tags.split(',', '،') + (d.suggestedTags.orEmpty().split(',', '،')))
+                            .map { it.trim() }
+                            .filter { it.isNotEmpty() }
+                            .distinctBy { ArabicTextNormalizer.normalize(it) }
+                            .joinToString(", ")
+                        if (newCol != existing.collectionId || newTitle != existing.title || mergedTags != existing.tags) {
+                            updateItem(existing.copy(collectionId = newCol, title = newTitle, tags = mergedTags))
+                            updated++
+                        }
+                    }
+                    Result.success(updated)
+                }
+            }
+        }
+
     suspend fun addTextKnowledge(
         title: String,
         content: String,

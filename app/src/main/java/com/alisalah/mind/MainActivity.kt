@@ -166,6 +166,7 @@ private fun MindRootScaffold(vm: MindViewModel, isDark: Boolean) {
     val connectionTestStatus by vm.connectionTestStatus.collectAsState()
     val isPreviewingVoice by vm.isPreviewingVoice.collectAsState()
     val openedItem by vm.openedItem.collectAsState()
+    val organizationPlan by vm.organizationPlan.collectAsState()
     val people by vm.people.collectAsState()
     val recentEvents by vm.recentEvents.collectAsState()
     val isVoiceRunning by vm.isVoiceRunning.collectAsState()
@@ -502,6 +503,7 @@ private fun MindRootScaffold(vm: MindViewModel, isDark: Boolean) {
                                     selectedSourceType = librarySourceFilter,
                                     sortOrder = librarySort,
                                     pendingCount = vaultStats.pendingItems + vaultStats.errorItems,
+                                    organizationPlan = organizationPlan,
                                     onQueryChange = vm::setLibraryQuery,
                                     onSelectCollection = vm::setLibraryCollection,
                                     onSelectSourceType = vm::setLibrarySourceFilter,
@@ -512,6 +514,10 @@ private fun MindRootScaffold(vm: MindViewModel, isDark: Boolean) {
                                     onRetryItem = vm::retryExtraction,
                                     onDeleteItem = vm::deleteItem,
                                     onProcessPending = vm::processAllPending,
+                                    onAnalyzeOrganize = vm::analyzeVaultOrganization,
+                                    onApplyOrganize = vm::applyOrganizationPlan,
+                                    onRunAiOrganize = vm::runAiAutoOrganize,
+                                    onDismissOrganize = vm::dismissOrganizationPlan,
                                     onAddClick = { showAddSheet = true },
                                     onCopied = { vm.showToast("تم النسخ") }
                                 )

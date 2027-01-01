@@ -31,6 +31,7 @@ import com.alisalah.mind.data.niko.NikoVoiceService
 import com.alisalah.mind.data.niko.RootBridge
 import com.alisalah.mind.data.repository.InlineAttachmentPreview
 import com.alisalah.mind.data.rag.ArabicTextNormalizer
+import com.alisalah.mind.data.rag.VaultOrganizationPlan
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -118,6 +119,9 @@ class MindViewModel(application: Application) : AndroidViewModel(application) {
     // Detail dialog
     private val _openedItem = MutableStateFlow<KnowledgeItemEntity?>(null)
     val openedItem: StateFlow<KnowledgeItemEntity?> = _openedItem.asStateFlow()
+
+    private val _organizationPlan = MutableStateFlow<VaultOrganizationPlan?>(null)
+    val organizationPlan: StateFlow<VaultOrganizationPlan?> = _organizationPlan.asStateFlow()
 
     // Streams from Room
     val collections: StateFlow<List<CollectionEntity>> = repo.collectionsFlow
@@ -375,13 +379,16 @@ class MindViewModel(application: Application) : AndroidViewModel(application) {
     fun saveMessageToKnowledge(text: String, isUser: Boolean) {
         viewModelScope.launch {
             val title = if (isUser) "سؤال محفوظ: ${text.take(36)}" else "خلاصة من المحادثة: ${text.take(36)}"
-            repo.addTextKnowledge(
+            val res = repo.addTextKnowledgeSmart(
                 title = title,
                 content = text,
                 collectionId = _chatCollectionFilterId.value ?: 1L,
-                sourceType = SourceType.CHAT_SAVE
+                sourceType = SourceType.CHAT_SAVE,
+                autoOrganize = _settings.value.autoOrganizeOnSave,
+                allowAutoCategorize = _chatCollectionFilterId.value == null
             )
-            showToast("تم الحفظ في قاعدة معلوماتك ✓")
+            showToast(res.statusMessageAr)
+            if (!res.wasDuplicate) syncEmbeddingsSilently()
         }
     }
 
@@ -403,9 +410,17 @@ class MindViewModel(application: Application) : AndroidViewModel(application) {
             return
         }
         viewModelScope.launch {
-            repo.addTextKnowledge(title, content, collectionId, sourceType, tags)
-            showToast("تمت الإضافة والفهرسة بنجاح ✓")
-            syncEmbeddingsSilently()
+            val res = repo.addTextKnowledgeSmart(
+                title = title,
+                content = content,
+                collectionId = collectionId,
+                sourceType = sourceType,
+                tags = tags,
+                autoOrganize = _settings.value.autoOrganizeOnSave,
+                allowAutoCategorize = true
+            )
+            showToast(res.statusMessageAr)
+            if (!res.wasDuplicate) syncEmbeddingsSilently()
         }
     }
 
@@ -415,15 +430,17 @@ class MindViewModel(application: Application) : AndroidViewModel(application) {
             return
         }
         viewModelScope.launch {
-            repo.addTextKnowledge(
+            val res = repo.addTextKnowledgeSmart(
                 title = question.trim(),
                 content = "السؤال: ${question.trim()}\nالجواب: ${answer.trim()}",
                 collectionId = collectionId,
                 sourceType = SourceType.FAQ,
-                tags = tags
+                tags = tags,
+                autoOrganize = _settings.value.autoOrganizeOnSave,
+                allowAutoCategorize = true
             )
-            showToast("تم حفظ السؤال والجواب ✓")
-            syncEmbeddingsSilently()
+            showToast(res.statusMessageAr)
+            if (!res.wasDuplicate) syncEmbeddingsSilently()
         }
     }
 
@@ -717,6 +734,48 @@ class MindViewModel(application: Application) : AndroidViewModel(application) {
             } finally {
                 _isBusy.value = false
             }
+        }
+    }
+
+    fun analyzeVaultOrganization() {
+        viewModelScope.launch {
+            _isBusy.value = true
+            try {
+                _organizationPlan.value = repo.analyzeVaultOrganization()
+            } finally { _isBusy.value = false }
+        }
+    }
+
+    fun dismissOrganizationPlan() {
+        _organizationPlan.value = null
+    }
+
+    fun applyOrganizationPlan() {
+        val plan = _organizationPlan.value ?: return
+        _organizationPlan.value = null
+        viewModelScope.launch {
+            _isBusy.value = true
+            try {
+                val (merged, moved) = repo.applyVaultOrganizationPlan(plan)
+                showToast("تم التنظيف والفرز: دمج $merged مكرّر ونقل $moved عنصر ✓")
+                syncEmbeddingsSilently()
+            } finally { _isBusy.value = false }
+        }
+    }
+
+    fun runAiAutoOrganize() {
+        _organizationPlan.value = null
+        viewModelScope.launch {
+            _isBusy.value = true
+            try {
+                repo.runAiAutoOrganize(_settings.value).fold(
+                    onSuccess = { count ->
+                        if (count == 0) showToast("مكتبتك مرتبة ومنظمة بالفعل ✓")
+                        else showToast("تم ترتيب ووسم $count عنصر بالذكاء الاصطناعي ✓")
+                    },
+                    onFailure = { showToast(it.message ?: "تعذر التنظيم الذكي بالذكاء") }
+                )
+            } finally { _isBusy.value = false }
         }
     }
 

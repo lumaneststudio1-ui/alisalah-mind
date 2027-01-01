@@ -218,6 +218,27 @@ fun SettingsScreen(
                     modifier = Modifier.fillMaxWidth()
                 )
             }
+            Spacer(Modifier.height(12.dp))
+            OneUiSettingsDivider(startPadding = 0.dp)
+            Spacer(Modifier.height(12.dp))
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Text("الترتيب ومنع التكرار التلقائي", style = MaterialTheme.typography.titleSmall)
+                    Text(
+                        "يدمج المعلومات المكررة أو المتشابهة تلقائياً ويفرز العناصر الجديدة لأنسب قسم عند الحفظ",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+                Spacer(Modifier.width(8.dp))
+                OneUiSwitch(
+                    checked = settings.autoOrganizeOnSave,
+                    onCheckedChange = { onSaveSettings(settings.copy(autoOrganizeOnSave = it)) }
+                )
+            }
         }
 
         // AI Provider
@@ -545,7 +566,7 @@ fun SettingsScreen(
         }
 
         Text(
-            "عقلي v4.4.0 • One UI • com.alisalah.mind",
+            "عقلي v4.5.0 • One UI • com.alisalah.mind",
             style = MaterialTheme.typography.labelSmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
             modifier = Modifier

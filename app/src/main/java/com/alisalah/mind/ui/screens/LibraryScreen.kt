@@ -23,6 +23,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Add
+import androidx.compose.material.icons.rounded.AutoFixHigh
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material.icons.rounded.Delete
@@ -31,6 +32,8 @@ import androidx.compose.material.icons.rounded.PushPin
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.Sort
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -38,6 +41,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -60,6 +64,7 @@ import com.alisalah.mind.data.local.CollectionEntity
 import com.alisalah.mind.data.local.ItemStatus
 import com.alisalah.mind.data.local.KnowledgeItemEntity
 import com.alisalah.mind.data.local.SourceType
+import com.alisalah.mind.data.rag.VaultOrganizationPlan
 import com.alisalah.mind.ui.components.SourceBadge
 import com.alisalah.mind.ui.components.StatusPill
 import com.alisalah.mind.ui.components.formatRelativeDate
@@ -81,6 +86,7 @@ fun LibraryScreen(
     selectedSourceType: SourceType?,
     sortOrder: LibrarySort,
     pendingCount: Int,
+    organizationPlan: VaultOrganizationPlan?,
     onQueryChange: (String) -> Unit,
     onSelectCollection: (Long?) -> Unit,
     onSelectSourceType: (SourceType?) -> Unit,
@@ -91,6 +97,10 @@ fun LibraryScreen(
     onRetryItem: (KnowledgeItemEntity) -> Unit,
     onDeleteItem: (KnowledgeItemEntity) -> Unit,
     onProcessPending: () -> Unit,
+    onAnalyzeOrganize: () -> Unit,
+    onApplyOrganize: () -> Unit,
+    onRunAiOrganize: () -> Unit,
+    onDismissOrganize: () -> Unit,
     onAddClick: () -> Unit,
     onCopied: () -> Unit
 ) {
@@ -234,6 +244,65 @@ fun LibraryScreen(
         }
     }
 
+    organizationPlan?.let { plan ->
+        AlertDialog(
+            onDismissRequest = onDismissOrganize,
+            title = { Text("تنظيم وتنظيف ذكي للمكتبة") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    if (plan.isEmpty) {
+                        Text(
+                            "لا توجد عناصر مكررة واضحة أو عناصر غير مفروزة محلياً. يمكنك تشغيل الفرز الذكي بـ Gemini لتحسين التصنيف والوسوم.",
+                            style = MaterialTheme.typography.bodyMedium
+                        )
+                    } else {
+                        Text(
+                            "• مكررات مكتشفة: ${plan.duplicates.size} (سيُحتفظ بالأطول أو المثبّت مع دمج الوسوم).",
+                            style = MaterialTheme.typography.bodyMedium
+                        )
+                        plan.duplicates.take(3).forEach { dup ->
+                            Text(
+                                "  ← إبقاء «${dup.keep.title.take(28)}» ودمج «${dup.drop.title.take(28)}»",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                        Spacer(Modifier.height(4.dp))
+                        Text(
+                            "• عناصر في «عام» ستُفرز تلقائياً: ${plan.categoryMoves.size}",
+                            style = MaterialTheme.typography.bodyMedium
+                        )
+                        plan.categoryMoves.take(3).forEach { mv ->
+                            Text(
+                                "  ← «${mv.item.title.take(26)}» ← ${mv.targetCollectionName}",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                    }
+                    Spacer(Modifier.height(6.dp))
+                    OneUiPillButton(
+                        text = "فرز ووسم بـ Gemini (اختياري)",
+                        leadingIcon = Icons.Rounded.AutoFixHigh,
+                        filled = false,
+                        onClick = onRunAiOrganize,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                }
+            },
+            confirmButton = {
+                if (!plan.isEmpty) {
+                    Button(onClick = onApplyOrganize) {
+                        Text("تنظيف وفرز الآن")
+                    }
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = onDismissOrganize) { Text("إغلاق") }
+            }
+        )
+    }
+
     Column(
         modifier = Modifier
             .fillMaxSize()
@@ -254,6 +323,12 @@ fun LibraryScreen(
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
             }
+            OneUiCircularIconButton(
+                icon = Icons.Rounded.AutoFixHigh,
+                contentDescription = "تنظيم ذكي",
+                onClick = onAnalyzeOrganize
+            )
+            Spacer(Modifier.width(8.dp))
             OneUiCircularIconButton(
                 icon = Icons.Rounded.Sort,
                 contentDescription = "ترتيب",
