@@ -213,11 +213,17 @@ private fun MindRootScaffold(vm: MindViewModel, isDark: Boolean) {
 
     fun launchCamera(collectionId: Long) {
         pendingCollectionId = collectionId
-        val camDir = File(context.cacheDir, "camera").apply { mkdirs() }
-        val file = File(camDir, "scan_${System.currentTimeMillis()}.jpg")
-        val uri = FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", file)
-        pendingCameraUri = uri
-        cameraLauncher.launch(uri)
+        runCatching {
+            val camDir = File(context.cacheDir, "camera").apply { mkdirs() }
+            val file = File(camDir, "scan_${System.currentTimeMillis()}.jpg")
+            val uri = FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", file)
+            pendingCameraUri = uri
+            cameraLauncher.launch(uri)
+        }.onFailure {
+            pendingCameraUri = null
+            vm.showToast("لا يوجد تطبيق كاميرا يدعم الالتقاط المباشر — اختر صورة من المعرض بدلاً من ذلك.")
+            runCatching { imagePicker.launch(arrayOf("image/*")) }
+        }
     }
 
     fun launchRecorder(collectionId: Long) {
@@ -612,16 +618,19 @@ private fun MindRootScaffold(vm: MindViewModel, isDark: Boolean) {
             onAddUrl = vm::addUrl,
             onPickFile = { colId ->
                 pendingCollectionId = colId
-                filePicker.launch(arrayOf("*/*"))
+                runCatching { filePicker.launch(arrayOf("*/*")) }
+                    .onFailure { vm.showToast("تعذر فتح مدير الملفات") }
             },
             onPickImage = { colId ->
                 pendingCollectionId = colId
-                imagePicker.launch(arrayOf("image/*"))
+                runCatching { imagePicker.launch(arrayOf("image/*")) }
+                    .onFailure { vm.showToast("تعذر فتح معرض الصور") }
             },
             onTakePhoto = ::launchCamera,
             onPickAudio = { colId ->
                 pendingCollectionId = colId
-                audioPicker.launch(arrayOf("audio/*"))
+                runCatching { audioPicker.launch(arrayOf("audio/*")) }
+                    .onFailure { vm.showToast("تعذر فتح منتقي الصوت") }
             },
             onRecordAudio = ::launchRecorder
         )
