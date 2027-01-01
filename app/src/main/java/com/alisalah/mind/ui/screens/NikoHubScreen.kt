@@ -354,6 +354,22 @@ fun NikoHubScreen(
                 )
             }
             Spacer(Modifier.height(10.dp))
+            Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Text("الاستماع المتواصل بعد التنفيذ", style = MaterialTheme.typography.bodyMedium)
+                    Text(
+                        "يبقى يسمع أوامرك التالية تلقائياً — قل «توقف» أو «خلاص» أو اضغط ■ للإغلاق",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+                Spacer(Modifier.width(8.dp))
+                OneUiSwitch(
+                    checked = settings.continuousOrbListening,
+                    onCheckedChange = { onSaveSettings(settings.copy(continuousOrbListening = it)) }
+                )
+            }
+            Spacer(Modifier.height(10.dp))
             OneUiPillButton(
                 text = if (a11yGranted) "تحدّث مع يزن بالكرة العائمة الآن" else "تفعيل تسهيلات الاستخدام لإظهار الكرة",
                 leadingIcon = Icons.Rounded.GraphicEq,

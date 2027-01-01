@@ -3,6 +3,7 @@ package com.alisalah.mind.data.agent
 import android.app.Notification
 import android.app.NotificationChannel
 import android.app.NotificationManager
+import android.app.PendingIntent
 import android.app.Service
 import android.content.Context
 import android.content.Intent
@@ -24,17 +25,20 @@ import java.lang.ref.WeakReference
 import java.util.concurrent.atomic.AtomicBoolean
 
 /**
- * Short-lived foreground service (`foregroundServiceType="microphone"`) started via
- * [OrbMicBridgeActivity] when the floating orb captures audio from outside the app.
+ * Persistent-per-session foreground service (`foregroundServiceType="microphone"`) started ONCE
+ * via [OrbMicBridgeActivity] when the floating orb starts listening from outside the app.
  *
- * On Android 14–16 (targetSdk 36), calling AudioRecord directly from a background
- * AccessibilityService without an active microphone FGS causes the OS to silently
- * deliver all-zero PCM buffers while still logging microphone access.
+ * Keeping this service alive across consecutive commands in continuous mode gives us:
+ *  - Legal `PROCESS_CAPABILITY_FOREGROUND_MICROPHONE` on Android 14–16 (targetSdk 36)
+ *  - Zero repeated bridge Activity flashes or focus loss between back-to-back commands!
+ *  - Clean `stopForeground` + `stopSelf` the instant the session ends.
  */
 class OrbMicCaptureService : Service() {
 
     private val serviceScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private var captureJob: Job? = null
+    @Volatile
+    private var foregroundActive = false
 
     override fun onBind(intent: Intent?): IBinder? = null
 
@@ -45,23 +49,27 @@ class OrbMicCaptureService : Service() {
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
-        if (intent?.action == ACTION_CANCEL) {
-            captureJob?.cancel()
+        if (intent?.action == ACTION_END_SESSION) {
+            MindAccessibilityService.stopActiveOrbTask()
             stopSelfSafely()
             return START_NOT_STICKY
         }
 
-        val req = activeRequest
-        val fgOk = startForegroundSafe()
+        val fgOk = startForegroundSafe(statusText = pendingNotificationStatus)
+        foregroundActive = fgOk
         notifyBridgeReady()
-        req?.foregroundReady?.complete(fgOk)
+        sessionReadyDeferred?.complete(fgOk)
 
-        if (req == null) {
+        if (!fgOk) {
             stopSelfSafely()
-            return START_NOT_STICKY
         }
+        return START_NOT_STICKY
+    }
 
+    private fun startCaptureJob(req: CaptureRequest) {
         captureJob?.cancel()
+        activeRequest = req
+        updateNotification(req.notifStatus)
         captureJob = serviceScope.launch {
             try {
                 val res = AudioCaptureHelper.recordUtteranceWav(
@@ -79,26 +87,30 @@ class OrbMicCaptureService : Service() {
                 if (activeRequest === req) {
                     activeRequest = null
                 }
-                stopSelfSafely()
             }
         }
-        return START_NOT_STICKY
     }
 
-    private fun startForegroundSafe(): Boolean {
-        val notif = buildNotification()
+    private fun startForegroundSafe(statusText: String): Boolean {
+        val notif = buildNotification(statusText)
         return runCatching {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
                 startForeground(NOTIF_ID, notif, ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE)
             } else {
                 startForeground(NOTIF_ID, notif)
             }
-            Log.d("OrbMicCapture", "Started microphone foreground service")
+            Log.d("OrbMicCapture", "Started microphone foreground session")
             true
         }.getOrElse {
             Log.w("OrbMicCapture", "startForeground(microphone) failed: ${it.message}")
             false
         }
+    }
+
+    private fun updateNotification(statusText: String) {
+        if (!foregroundActive) return
+        val nm = getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager ?: return
+        runCatching { nm.notify(NOTIF_ID, buildNotification(statusText)) }
     }
 
     private fun createChannel() {
@@ -116,17 +128,35 @@ class OrbMicCaptureService : Service() {
         }
     }
 
-    private fun buildNotification(): Notification =
-        NotificationCompat.Builder(this, CHANNEL_ID)
+    private fun buildNotification(statusText: String): Notification {
+        val stopIntent = PendingIntent.getService(
+            this,
+            91,
+            Intent(this, OrbMicCaptureService::class.java).setAction(ACTION_END_SESSION),
+            PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
+        )
+        return NotificationCompat.Builder(this, CHANNEL_ID)
             .setSmallIcon(android.R.drawable.ic_btn_speak_now)
-            .setContentTitle("يزن يستمع لك الآن...")
-            .setContentText("اضغط على الكرة العائمة للإرسال أو الإيقاف")
+            .setContentTitle("يزن يستمع لك الآن")
+            .setContentText(statusText)
             .setOngoing(true)
             .setSilent(true)
             .setPriority(NotificationCompat.PRIORITY_LOW)
+            .addAction(0, "إيقاف", stopIntent)
             .build()
+    }
 
     private fun stopSelfSafely() {
+        foregroundActive = false
+        captureJob?.cancel()
+        captureJob = null
+        activeRequest?.let { req ->
+            req.stopSignal.set(true)
+            if (!req.result.isCompleted) {
+                req.result.complete(Result.failure(IllegalStateException("تم إيقاف خدمة التقاط الصوت.")))
+            }
+            activeRequest = null
+        }
         runCatching {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
                 stopForeground(STOP_FOREGROUND_REMOVE)
@@ -139,8 +169,10 @@ class OrbMicCaptureService : Service() {
     }
 
     override fun onDestroy() {
+        foregroundActive = false
+        sessionReadyDeferred?.let { if (!it.isCompleted) it.complete(false) }
+        sessionReadyDeferred = null
         activeRequest?.let { req ->
-            if (!req.foregroundReady.isCompleted) req.foregroundReady.complete(false)
             if (!req.result.isCompleted) {
                 req.result.complete(Result.failure(IllegalStateException("تم إيقاف خدمة التقاط الصوت.")))
             }
@@ -154,22 +186,28 @@ class OrbMicCaptureService : Service() {
 
     data class CaptureRequest(
         val stopSignal: AtomicBoolean,
+        val notifStatus: String,
         val onAmplitude: (Float) -> Unit,
         val onStatus: (String) -> Unit,
-        val foregroundReady: CompletableDeferred<Boolean> = CompletableDeferred(),
         val result: CompletableDeferred<Result<ByteArray>> = CompletableDeferred()
     )
 
     companion object {
         private const val CHANNEL_ID = "orb_mic_capture_channel"
         private const val NOTIF_ID = 4099
-        private const val ACTION_CANCEL = "com.alisalah.mind.orb_mic.CANCEL"
+        private const val ACTION_END_SESSION = "com.alisalah.mind.orb_mic.END_SESSION"
 
         @Volatile
         private var instanceRef: WeakReference<OrbMicCaptureService>? = null
 
         @Volatile
         private var activeRequest: CaptureRequest? = null
+
+        @Volatile
+        private var sessionReadyDeferred: CompletableDeferred<Boolean>? = null
+
+        @Volatile
+        private var pendingNotificationStatus: String = "قل أمرك — أو «توقف» للإغلاق"
 
         @Volatile
         var onBridgeCanFinish: (() -> Unit)? = null
@@ -181,35 +219,24 @@ class OrbMicCaptureService : Service() {
         }
 
         fun notifyBridgeLaunchFailed() {
-            activeRequest?.foregroundReady?.complete(false)
+            sessionReadyDeferred?.complete(false)
             notifyBridgeReady()
-        }
-
-        fun cancelActiveCapture() {
-            activeRequest?.stopSignal?.set(true)
-            activeRequest?.result?.cancel()
-            activeRequest = null
-            notifyBridgeReady()
-            instanceRef?.get()?.stopSelfSafely()
         }
 
         /**
-         * Launches the zero-animation translucent bridge activity so Android 14–16 grants
-         * `PROCESS_CAPABILITY_FOREGROUND_MICROPHONE` to [OrbMicCaptureService], then awaits the WAV.
-         * Falls back to direct capture if the bridge cannot start.
+         * Ensures a microphone foreground service session is active.
+         * Returns immediately with `true` if already running (zero Activity flash on subsequent turns!).
          */
-        suspend fun captureWithForegroundService(
-            context: Context,
-            stopSignal: AtomicBoolean,
-            onAmplitude: (Float) -> Unit,
-            onStatus: (String) -> Unit
-        ): Result<ByteArray> {
-            val req = CaptureRequest(
-                stopSignal = stopSignal,
-                onAmplitude = onAmplitude,
-                onStatus = onStatus
-            )
-            activeRequest = req
+        suspend fun ensureForegroundSession(context: Context, continuous: Boolean): Boolean {
+            if (instanceRef?.get()?.foregroundActive == true) return true
+            pendingNotificationStatus = if (continuous) {
+                "استماع متواصل — قل «توقف» أو اضغط ■ للإغلاق"
+            } else {
+                "اضغط على الكرة العائمة للإرسال أو الإيقاف"
+            }
+
+            val ready = CompletableDeferred<Boolean>()
+            sessionReadyDeferred = ready
 
             val launched = runCatching {
                 val i = Intent(context, OrbMicBridgeActivity::class.java).apply {
@@ -227,26 +254,58 @@ class OrbMicCaptureService : Service() {
             }
 
             if (!launched) {
-                activeRequest = null
-                return AudioCaptureHelper.recordUtteranceWav(stopSignal, onAmplitude, onStatus)
+                if (sessionReadyDeferred === ready) sessionReadyDeferred = null
+                return false
             }
 
-            val fgReady = withTimeoutOrNull(1_600L) { req.foregroundReady.await() } ?: false
-            if (!fgReady) {
-                Log.w("OrbMicCapture", "Microphone FGS did not confirm in time; falling back to direct capture")
-                if (activeRequest === req) activeRequest = null
-                cancelActiveCapture()
+            val ok = withTimeoutOrNull(1_600L) { ready.await() } ?: false
+            if (sessionReadyDeferred === ready) sessionReadyDeferred = null
+            return ok
+        }
+
+        fun updateSessionStatus(statusText: String) {
+            instanceRef?.get()?.updateNotification(statusText)
+        }
+
+        /**
+         * Captures one utterance inside the active foreground session (without stopping the service).
+         * Falls back to direct capture if the foreground service is no longer active.
+         */
+        suspend fun recordUtteranceInSession(
+            stopSignal: AtomicBoolean,
+            notifStatus: String = "أسمعك الآن — قل أمرك",
+            onAmplitude: (Float) -> Unit,
+            onStatus: (String) -> Unit
+        ): Result<ByteArray> {
+            val svc = instanceRef?.get()
+            if (svc == null || !svc.foregroundActive) {
                 return AudioCaptureHelper.recordUtteranceWav(stopSignal, onAmplitude, onStatus)
             }
-
+            val req = CaptureRequest(
+                stopSignal = stopSignal,
+                notifStatus = notifStatus,
+                onAmplitude = onAmplitude,
+                onStatus = onStatus
+            )
+            svc.startCaptureJob(req)
             return try {
                 req.result.await()
             } catch (ce: CancellationException) {
                 req.stopSignal.set(true)
+                svc.captureJob?.cancel()
                 if (activeRequest === req) activeRequest = null
-                instanceRef?.get()?.stopSelfSafely()
                 throw ce
             }
+        }
+
+        fun endSession() {
+            activeRequest?.stopSignal?.set(true)
+            activeRequest?.result?.cancel()
+            activeRequest = null
+            sessionReadyDeferred?.let { if (!it.isCompleted) it.complete(false) }
+            sessionReadyDeferred = null
+            notifyBridgeReady()
+            instanceRef?.get()?.stopSelfSafely()
         }
     }
 }

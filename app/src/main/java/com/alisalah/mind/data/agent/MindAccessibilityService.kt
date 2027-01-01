@@ -114,7 +114,7 @@ class MindAccessibilityService : AccessibilityService() {
     private fun stopActiveTask(showToast: Boolean) {
         activeRecordStopFlag.set(true)
         activeCancelFlag.set(true)
-        OrbMicCaptureService.cancelActiveCapture()
+        OrbMicCaptureService.endSession()
         activeTaskJob?.cancel()
         activeTaskJob = null
         isListeningVoice = false
@@ -131,62 +131,134 @@ class MindAccessibilityService : AccessibilityService() {
             return
         }
         val app = application as? MindApp ?: return
-        val settings = app.settingsStore.load()
-        if (settings.geminiApiKey.isBlank()) {
+        val initialSettings = app.settingsStore.load()
+        if (initialSettings.geminiApiKey.isBlank()) {
             orbOverlay?.updateState(OrbVisualState.ERROR, "أضف مفتاح Gemini API من الإعدادات", autoHideMs = 3_500L)
             return
         }
 
         stopActiveTask(showToast = false)
         val cancelFlag = AtomicBoolean(false)
-        val recStop = AtomicBoolean(false)
         activeCancelFlag = cancelFlag
-        activeRecordStopFlag = recStop
-        isListeningVoice = true
+        val continuous = initialSettings.continuousOrbListening
 
-        orbOverlay?.updateState(OrbVisualState.LISTENING, "أسمعك... (اضغط للإرسال)")
+        orbOverlay?.updateState(
+            OrbVisualState.LISTENING,
+            if (continuous) "أسمعك متواصلاً... (قل أمرك أو ■)" else "أسمعك... (اضغط للإرسال)"
+        )
 
         activeTaskJob = serviceScope.launch {
             var pausedNiko = false
+            var startedMicFgs = false
             try {
-                // Pause 24/7 SpeechRecognizer first so Android does not silence concurrent AudioRecord capture
+                // Pause 24/7 SpeechRecognizer once for the whole session so AudioRecord is never silenced
                 pausedNiko = NikoVoiceService.pauseForExternalCapture()
                 if (cancelFlag.get()) return@launch
 
                 val hasActiveMicContext = NikoVoiceService.isRunning.value || MainActivity.isInForeground
-                val wavRes = if (hasActiveMicContext) {
-                    AudioCaptureHelper.recordUtteranceWav(
-                        stopSignal = recStop,
-                        onAmplitude = { amp -> orbOverlay?.setMicAmplitude(amp) },
-                        onStatus = { msg -> orbOverlay?.updateState(OrbVisualState.LISTENING, msg) }
-                    )
-                } else {
-                    OrbMicCaptureService.captureWithForegroundService(
+                if (!hasActiveMicContext) {
+                    startedMicFgs = OrbMicCaptureService.ensureForegroundSession(
                         context = this@MindAccessibilityService,
-                        stopSignal = recStop,
-                        onAmplitude = { amp -> orbOverlay?.setMicAmplitude(amp) },
-                        onStatus = { msg -> orbOverlay?.updateState(OrbVisualState.LISTENING, msg) }
+                        continuous = continuous
                     )
                 }
-                isListeningVoice = false
-                if (cancelFlag.get()) return@launch
-                val wav = wavRes.getOrElse {
-                    orbOverlay?.updateState(OrbVisualState.ERROR, it.message ?: "لم أسمع صوتاً", autoHideMs = 4_200L)
-                    return@launch
+
+                var turnCount = 0
+                var consecutiveSilentTimeouts = 0
+                val stopByVoice = AtomicBoolean(false)
+
+                while (!cancelFlag.get()) {
+                    val settings = app.settingsStore.load()
+                    if (settings.geminiApiKey.isBlank()) {
+                        orbOverlay?.updateState(OrbVisualState.ERROR, "أضف مفتاح Gemini API من الإعدادات", autoHideMs = 3_500L)
+                        break
+                    }
+                    val recStop = AtomicBoolean(false)
+                    activeRecordStopFlag = recStop
+                    isListeningVoice = true
+                    turnCount++
+
+                    val listenHint = when {
+                        turnCount > 1 -> "أسمعك... (أمر جديد؟)"
+                        continuous -> "أسمعك متواصلاً... (قل أمرك أو ■)"
+                        else -> "أسمعك... (اضغط للإرسال)"
+                    }
+                    orbOverlay?.updateState(OrbVisualState.LISTENING, listenHint)
+
+                    val wavRes = if (startedMicFgs) {
+                        OrbMicCaptureService.recordUtteranceInSession(
+                            stopSignal = recStop,
+                            notifStatus = if (continuous) "استماع متواصل — قل أمرك أو «توقف»" else "أسمعك الآن — قل أمرك",
+                            onAmplitude = { amp -> orbOverlay?.setMicAmplitude(amp) },
+                            onStatus = { msg -> orbOverlay?.updateState(OrbVisualState.LISTENING, msg) }
+                        )
+                    } else {
+                        AudioCaptureHelper.recordUtteranceWav(
+                            stopSignal = recStop,
+                            onAmplitude = { amp -> orbOverlay?.setMicAmplitude(amp) },
+                            onStatus = { msg -> orbOverlay?.updateState(OrbVisualState.LISTENING, msg) }
+                        )
+                    }
+                    isListeningVoice = false
+                    if (cancelFlag.get()) break
+
+                    val err = wavRes.exceptionOrNull()
+                    if (err != null) {
+                        if (continuous && err is NoSpeechTimeoutException) {
+                            consecutiveSilentTimeouts++
+                            if (consecutiveSilentTimeouts < MAX_CONTINUOUS_SILENT_TIMEOUTS) {
+                                delay(180L)
+                                continue
+                            }
+                            orbOverlay?.updateState(
+                                OrbVisualState.IDLE,
+                                "توقف الاستماع تلقائياً لعدم وجود صوت",
+                                autoHideMs = 3_000L
+                            )
+                        } else {
+                            orbOverlay?.updateState(
+                                OrbVisualState.ERROR,
+                                err.message ?: "لم أسمع صوتاً",
+                                autoHideMs = 4_200L
+                            )
+                        }
+                        break
+                    }
+
+                    consecutiveSilentTimeouts = 0
+                    val wav = wavRes.getOrThrow()
+                    if (startedMicFgs) {
+                        OrbMicCaptureService.updateSessionStatus("ينفّذ طلبك...")
+                    }
+
+                    val agentRes = YazanScreenAgent.runAutonomousTask(
+                        context = this@MindAccessibilityService,
+                        service = this@MindAccessibilityService,
+                        settings = settings,
+                        dao = app.database.mindDao(),
+                        repo = app.repository,
+                        initialAudioWav = wav,
+                        cancelFlag = cancelFlag,
+                        overlay = orbOverlay,
+                        speakFinalReply = settings.voiceAutoSpeakReply,
+                        autoHideDoneOverlay = !continuous,
+                        onStopSessionRequested = { stopByVoice.set(true) }
+                    )
+
+                    if (cancelFlag.get() || stopByVoice.get() || !continuous || !settings.continuousOrbListening) {
+                        break
+                    }
+                    if (agentRes.isFailure) {
+                        break
+                    }
+                    // Brief pause so TTS finishes echoing (or user reads the status pill) before reopening mic
+                    delay(if (settings.voiceAutoSpeakReply && settings.canUseGeminiTts) 300L else 650L)
                 }
-                YazanScreenAgent.runAutonomousTask(
-                    context = this@MindAccessibilityService,
-                    service = this@MindAccessibilityService,
-                    settings = settings,
-                    dao = app.database.mindDao(),
-                    repo = app.repository,
-                    initialAudioWav = wav,
-                    cancelFlag = cancelFlag,
-                    overlay = orbOverlay,
-                    speakFinalReply = settings.voiceAutoSpeakReply
-                )
             } finally {
                 isListeningVoice = false
+                if (startedMicFgs) {
+                    OrbMicCaptureService.endSession()
+                }
                 if (pausedNiko) {
                     NikoVoiceService.resumeAfterExternalCapture()
                 }
@@ -698,6 +770,8 @@ class MindAccessibilityService : AccessibilityService() {
     private data class SwipeSpec(val sx: Float, val sy: Float, val ex: Float, val ey: Float, val labelAr: String)
 
     companion object {
+        private const val MAX_CONTINUOUS_SILENT_TIMEOUTS = 4
+
         @Volatile
         private var instanceRef: WeakReference<MindAccessibilityService>? = null
 

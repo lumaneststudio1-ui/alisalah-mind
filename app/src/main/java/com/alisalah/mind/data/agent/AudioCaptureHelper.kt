@@ -22,6 +22,13 @@ import kotlin.math.abs
 import kotlin.math.roundToInt
 import kotlin.math.sqrt
 
+/**
+ * Thrown when AudioRecord opened normally and captured non-zero microphone samples,
+ * but the user did not speak before the timeout. Allows continuous listening loops
+ * to distinguish quiet pauses from fatal/silenced microphone errors.
+ */
+class NoSpeechTimeoutException(message: String) : IllegalStateException(message)
+
 data class VadChunkDecision(
     val rms: Double,
     val maxAbs: Int,
@@ -205,20 +212,25 @@ object AudioCaptureHelper {
             break
         }
 
-        val errMsg = when {
-            !anyInitSuccess -> lastInitError ?: "تعذر فتح الميكروفون — تحقق من منح الإذن أو أعد المحاولة."
-            anySilenced && globalMaxAbs == 0 ->
+        val failure: IllegalStateException = when {
+            !anyInitSuccess -> IllegalStateException(
+                lastInitError ?: "تعذر فتح الميكروفون — تحقق من منح الإذن أو أعد المحاولة."
+            )
+            anySilenced && globalMaxAbs == 0 -> IllegalStateException(
                 "النظام كتم الميكروفون — أغلق أي تسجيل أو مكالمة أخرى، وأعد المحاولة."
-            globalMaxAbs == 0 ->
+            )
+            globalMaxAbs == 0 -> IllegalStateException(
                 "الميكروفون أرسل صمتاً كاملاً (0) — قد يكون تطبيق آخر يستخدمه حالياً."
-            else ->
+            )
+            else -> NoSpeechTimeoutException(
                 "لم أسمع صوتاً واضحاً (أعلى شدة: ${globalMaxRms.toInt()}) — قرّب الهاتف وتكلّم بصوت أوضح."
+            )
         }
         Log.w(
             "AudioCapture",
             "Capture failed: init=$anyInitSuccess, silenced=$anySilenced, maxAbs=$globalMaxAbs, maxRms=${globalMaxRms.toInt()}"
         )
-        Result.failure(IllegalStateException(errMsg))
+        Result.failure(failure)
     }
 
     private data class CaptureAttemptResult(

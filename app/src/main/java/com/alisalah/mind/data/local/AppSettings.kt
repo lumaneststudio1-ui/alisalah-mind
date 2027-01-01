@@ -75,9 +75,10 @@ data class AppSettingsState(
     val dailyBriefEnabled: Boolean = false,
     val dailyBriefHour: Int = 8,
     val dailyBriefMinute: Int = 0,
-    // Piaaz-beating Floating Orb & Visual Screen Agent (v7.0)
+    // Piaaz-beating Floating Orb & Visual Screen Agent (v7.0+)
     val floatingOrbEnabled: Boolean = true,
-    val screenAgentVisionEnabled: Boolean = true
+    val screenAgentVisionEnabled: Boolean = true,
+    val continuousOrbListening: Boolean = true
 ) {
     val canUseGeminiTts: Boolean
         get() = voiceEngine != VoiceEngine.DEVICE && geminiApiKey.isNotBlank()
@@ -204,7 +205,8 @@ class AppSettingsStore(context: Context) {
             dailyBriefHour = prefs.getInt(KEY_DAILY_BRIEF_HOUR, 8).coerceIn(0, 23),
             dailyBriefMinute = prefs.getInt(KEY_DAILY_BRIEF_MIN, 0).coerceIn(0, 59),
             floatingOrbEnabled = prefs.getBoolean(KEY_FLOATING_ORB_ENABLED, true),
-            screenAgentVisionEnabled = prefs.getBoolean(KEY_SCREEN_AGENT_VISION, true)
+            screenAgentVisionEnabled = prefs.getBoolean(KEY_SCREEN_AGENT_VISION, true),
+            continuousOrbListening = prefs.getBoolean(KEY_CONTINUOUS_ORB_LISTENING, true)
         )
     }
 
@@ -251,6 +253,7 @@ class AppSettingsStore(context: Context) {
             .putInt(KEY_DAILY_BRIEF_MIN, state.dailyBriefMinute.coerceIn(0, 59))
             .putBoolean(KEY_FLOATING_ORB_ENABLED, state.floatingOrbEnabled)
             .putBoolean(KEY_SCREEN_AGENT_VISION, state.screenAgentVisionEnabled)
+            .putBoolean(KEY_CONTINUOUS_ORB_LISTENING, state.continuousOrbListening)
             .apply()
     }
 
@@ -297,5 +300,6 @@ class AppSettingsStore(context: Context) {
         private const val KEY_DAILY_BRIEF_MIN = "daily_brief_min"
         private const val KEY_FLOATING_ORB_ENABLED = "floating_orb_enabled"
         private const val KEY_SCREEN_AGENT_VISION = "screen_agent_vision_enabled"
+        private const val KEY_CONTINUOUS_ORB_LISTENING = "continuous_orb_listening"
     }
 }

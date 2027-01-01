@@ -107,7 +107,7 @@ class FloatingOrbOverlay(
                 text = " ■ "
                 setTextColor(Color.rgb(255, 92, 92))
                 setTextSize(TypedValue.COMPLEX_UNIT_SP, 15f)
-                setPadding(dp(6f), dp(2f), dp(2f), dp(2f))
+                setPadding(dp(10f), dp(4f), dp(6f), dp(4f))
                 setOnClickListener { onStopTapped() }
                 visibility = View.GONE
             }

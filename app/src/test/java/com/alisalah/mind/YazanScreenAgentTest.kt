@@ -144,4 +144,25 @@ class YazanScreenAgentTest {
         assertFalse(AudioCaptureHelper.shouldAcceptSoftCapture(0.0, 0, 100.0, manualStop = true, pcmBytes = 32_000))
         assertFalse(AudioCaptureHelper.shouldAcceptSoftCapture(400.0, 1_200, 100.0, manualStop = true, pcmBytes = 4_000))
     }
+
+    @Test
+    fun detectsStopListeningPhrasesWithoutBlockingRealCommands() {
+        assertTrue(YazanScreenAgent.isStopListeningPhrase("توقف"))
+        assertTrue(YazanScreenAgent.isStopListeningPhrase("خلاص"))
+        assertTrue(YazanScreenAgent.isStopListeningPhrase("اسكت"))
+        assertTrue(YazanScreenAgent.isStopListeningPhrase("يا يزن خلاص"))
+        assertTrue(YazanScreenAgent.isStopListeningPhrase("وقف الاستماع."))
+        assertTrue(YazanScreenAgent.isStopListeningPhrase("مع السلامة"))
+        assertTrue(YazanScreenAgent.isStopListeningPhrase("كفاية"))
+        assertTrue(YazanScreenAgent.isStopListeningPhrase("stop listening"))
+
+        assertFalse(YazanScreenAgent.isStopListeningPhrase("ادخل"))
+        assertFalse(YazanScreenAgent.isStopListeningPhrase("اخرج"))
+        assertFalse(YazanScreenAgent.isStopListeningPhrase("انزل"))
+        assertFalse(YazanScreenAgent.isStopListeningPhrase("ارجع"))
+        assertFalse(YazanScreenAgent.isStopListeningPhrase("اقفل الشاشة"))
+        assertFalse(YazanScreenAgent.isStopListeningPhrase("اقفل الواي فاي"))
+        assertFalse(YazanScreenAgent.isStopListeningPhrase("اقفل المكالمة"))
+        assertFalse(YazanScreenAgent.isStopListeningPhrase("بس افتح يوتيوب"))
+    }
 }

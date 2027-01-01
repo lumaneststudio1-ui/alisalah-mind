@@ -92,6 +92,27 @@ object YazanScreenAgent {
         "ريلز", "فيديو", "صوره", "شوف", "اقرا", "وين", "لون", "لعبه", "بيانو", "tiles"
     )
 
+    private val STOP_LISTENING_PHRASES = setOf(
+        "توقف", "وقف", "اسكت", "خلاص", "كفايه", "يكفي", "خلصنا",
+        "انهاء", "انهي", "اقفل الاستماع", "سكر الاستماع", "وقف الاستماع",
+        "اقفل المايك", "وقف المايك", "سكر المايك", "اطفي المايك",
+        "خلاص وقف", "خلاص اسكت", "خلاص شكرا", "شكرا خلاص", "توقف خلاص",
+        "توقف الان", "وقف الان", "مع السلامه", "باي", "تصبح علي خير",
+        "stop", "stop listening", "quit", "bye"
+    )
+
+    fun isStopListeningPhrase(text: String): Boolean {
+        val trimmed = text.trim()
+        if (trimmed.isEmpty() || trimmed.length > 42) return false
+        val cleaned = ArabicTextNormalizer.normalize(trimmed)
+            .replace(Regex("[^\\p{L}\\p{N}\\s]"), " ")
+            .replace(Regex("\\s+"), " ")
+            .replace(Regex("^(?:يا يزن |يا عقلي |يزن |عقلي |لو سمحت |طيب |تمام )+"), "")
+            .replace(Regex("(?: يا يزن| يا عقلي| لو سمحت)+$"), "")
+            .trim()
+        return cleaned in STOP_LISTENING_PHRASES
+    }
+
     fun normalizedToPx(norm: Int, totalPx: Int): Float {
         val clamped = norm.coerceIn(0, 1000)
         return (clamped / 1000f) * totalPx.coerceAtLeast(1)
@@ -242,8 +263,11 @@ object YazanScreenAgent {
         initialAudioWav: ByteArray? = null,
         cancelFlag: AtomicBoolean,
         overlay: FloatingOrbOverlay?,
-        speakFinalReply: Boolean = true
+        speakFinalReply: Boolean = true,
+        autoHideDoneOverlay: Boolean = true,
+        onStopSessionRequested: (() -> Unit)? = null
     ): Result<String> {
+        val doneAutoHide = if (autoHideDoneOverlay) 4_000L else null
         if (settings.geminiApiKey.isBlank()) {
             val msg = "أضف مفتاح Gemini API من الإعدادات أولاً"
             overlay?.updateState(OrbVisualState.ERROR, msg, autoHideMs = 4_000L)
@@ -346,6 +370,12 @@ object YazanScreenAgent {
                     goalText = parsed.heardAr
                     overlay?.updateState(OrbVisualState.THINKING, "«${parsed.heardAr}»")
                     Log.d("YazanAgent", "Heard via Gemini Audio: $goalText")
+                    if (turnIdx == 1 && onStopSessionRequested != null && isStopListeningPhrase(parsed.heardAr)) {
+                        onStopSessionRequested()
+                        val bye = "تم إيقاف الاستماع"
+                        overlay?.updateState(OrbVisualState.IDLE, bye, autoHideMs = 2_200L)
+                        return Result.success(bye)
+                    }
                 }
                 if (parsed.statusAr.isNotBlank()) {
                     overlay?.updateState(OrbVisualState.ACTING, parsed.statusAr)
@@ -356,7 +386,7 @@ object YazanScreenAgent {
 
                 if (parsed.actions.isEmpty()) {
                     val doneMsg = parsed.statusAr.ifBlank { "تم ✓" }
-                    overlay?.updateState(OrbVisualState.DONE, doneMsg, autoHideMs = 4_000L)
+                    overlay?.updateState(OrbVisualState.DONE, doneMsg, autoHideMs = doneAutoHide)
                     if (speakFinalReply) speakShort(settings, doneMsg, cancelFlag)
                     return Result.success(doneMsg)
                 }
@@ -367,7 +397,7 @@ object YazanScreenAgent {
                     when (action) {
                         is ScreenAgentAction.Done -> {
                             lastReply = action.replyAr.ifBlank { "تم ✓" }
-                            overlay?.updateState(OrbVisualState.DONE, lastReply, autoHideMs = 4_500L)
+                            overlay?.updateState(OrbVisualState.DONE, lastReply, autoHideMs = doneAutoHide)
                             if (speakFinalReply) speakShort(settings, lastReply, cancelFlag)
                             finished = true
                             break
@@ -508,7 +538,7 @@ object YazanScreenAgent {
             }
 
             lastReply = "وصلت للحد الأقصى للخطوات — أخبرني إذا تريدني أن أكمل."
-            overlay?.updateState(OrbVisualState.DONE, lastReply, autoHideMs = 4_000L)
+            overlay?.updateState(OrbVisualState.DONE, lastReply, autoHideMs = doneAutoHide)
             if (speakFinalReply) speakShort(settings, lastReply, cancelFlag)
             return Result.success(lastReply)
         } catch (ce: CancellationException) {
@@ -551,8 +581,9 @@ object YazanScreenAgent {
                - {"type":"wait","ms":700}
                - {"type":"done","reply_ar":"رد عربي طبيعي مختصر للمستخدم"}
             4) السرعة الذكية: يمكنك تجميع عدة خطوات واضحة في مصفوفة واحدة (مثل: فتح تطبيق ثم انتظار، أو تقليب 3 ريلز متتالية، أو رسم شكل كامل بعدة strokes).
-            5) إن كان السؤال معرفياً/شخصياً ولا يحتاج لمس الشاشة، ابحث في الذاكرة إن لزم أو أجب فوراً بـ {"type":"done","reply_ar":"..."}.
-            6) لا تلمس التطبيقات البنكية أو كلمات السر أبداً.
+            5) الأوامر القصيرة المتواصلة باللهجة العربية/اليمنية: "ارجع"=navigate("back")، "اخرج"/"الهوم"=navigate("home")، "انزل"=swipe لأسفل، "اطلع"=swipe لأعلى، "ادخل"=اضغط على العنصر الرئيسي أو الأول الواضح على الشاشة. وإذا قال المستخدم كلمة إيقاف مثل "توقف"/"خلاص"/"اسكت" فأعد {"type":"done","reply_ar":"حاضر"} فوراً.
+            6) إن كان السؤال معرفياً/شخصياً ولا يحتاج لمس الشاشة، ابحث في الذاكرة إن لزم أو أجب فوراً بـ {"type":"done","reply_ar":"..."}.
+            7) لا تلمس التطبيقات البنكية أو كلمات السر أبداً.
         """.trimIndent()
     }
 
