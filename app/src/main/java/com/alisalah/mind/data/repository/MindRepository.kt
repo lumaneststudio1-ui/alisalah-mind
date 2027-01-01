@@ -1099,9 +1099,10 @@ class MindRepository(
                 .filter { it.isNotBlank() }.joinToString("\n"),
             nikoEnabled = settings.nikoEnabled
         ) + if (settings.agentModeEnabled && settings.providerType == ProviderType.GEMINI) {
-            "\n\nأنت الآن في وضع الوكيل الذاتي المتقدم (Autonomous Agent):\n" +
+            "\n\nأنت الآن في وضع الوكيل الذاتي المتقدم (Autonomous Agent) ولديك أدوات فعلية على الهاتف:\n" +
+                "- عند طلب المستخدم فتح أي تطبيق (مثل: محاسبي AI، معرضي، مشغّلي، وِرد، AntiGem، واتساب...) استدعِ أداة open_app فوراً باسم التطبيق — لا تقل أبداً إنك لا تستطيع فتح التطبيقات قبل استدعاء open_app!\n" +
                 "- عند مشاركة المستخدم معلومة شخصية جديدة أو تصحيح، استدعِ save_memory تلقائياً فوراً دون أن تنتظر منه الطلب.\n" +
-                "- يمكنك البحث في ذاكرتك (search_memory)، فهرس ملفات الهاتف وقراءتها (search_phone_files / read_phone_file)، فحص حالة الجهاز والإشعارات وجهات الاتصال، قراءة الشاشة الحالية (إن كانت مفعّلة)، واستدعاء أدوات MCP المتاحة.\n" +
+                "- يمكنك البحث في ذاكرتك (search_memory)، فهرس ملفات الهاتف وقراءتها (search_phone_files / read_phone_file)، فحص حالة الجهاز والإشعارات وجهات الاتصال، قراءة الشاشة الحالية (read_current_screen إن كانت مفعّلة)، واستدعاء أدوات MCP المتاحة.\n" +
                 "- عند حاجة المستخدم لإرسال واتساب أو SMS أو اتصال أو منبه أو موعد، استدعِ prepare_phone_action لتظهر له بطاقة تأكيد."
         } else ""
         val userPrompt = RagPromptBuilder.buildUserPrompt(

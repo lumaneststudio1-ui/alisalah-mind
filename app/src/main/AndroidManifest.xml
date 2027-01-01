@@ -42,6 +42,10 @@
         <package android:name="com.alisalah.clipvault" />
         <package android:name="com.alisalah.cardgate" />
         <package android:name="com.alisalah.localgram" />
+        <package android:name="ai.antigem" />
+        <package android:name="com.google.android.apps.antigravity" />
+        <package android:name="com.antigem.rootforge" />
+        <package android:name="com.antigem.appnetguard" />
     </queries>
     <uses-feature android:name="android.hardware.microphone" android:required="false" />
     <uses-feature android:name="android.hardware.camera" android:required="false" />

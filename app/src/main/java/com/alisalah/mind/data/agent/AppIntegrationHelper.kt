@@ -15,7 +15,7 @@ object AppIntegrationHelper {
     val ALI_COMPANION_APPS = listOf(
         CompanionAppEntry(
             labelAr = "محاسبي AI",
-            aliases = listOf("محاسبي", "hisabati", "حساباتي", "محاسبي ai"),
+            aliases = listOf("محاسبي", "hisabati", "حساباتي", "محاسبي ai", "hisabti"),
             packageCandidates = listOf("com.alisalah.hisabati", "com.hisabati.app", "com.hisabati")
         ),
         CompanionAppEntry(
@@ -47,8 +47,54 @@ object AppIntegrationHelper {
             labelAr = "الحافظة",
             aliases = listOf("الحافظه", "حافظتي", "clipvault"),
             packageCandidates = listOf("com.alisalah.clipvault")
+        ),
+        CompanionAppEntry(
+            labelAr = "AntiGem",
+            aliases = listOf("antigem", "antigam", "انتيجيم", "انتي جيم", "انتيجام"),
+            packageCandidates = listOf("ai.antigem")
+        ),
+        CompanionAppEntry(
+            labelAr = "RootForge",
+            aliases = listOf("rootforge", "روت فورج"),
+            packageCandidates = listOf("com.antigem.rootforge")
+        ),
+        CompanionAppEntry(
+            labelAr = "AppNetGuard",
+            aliases = listOf("appnetguard", "حارس الشبكه"),
+            packageCandidates = listOf("com.antigem.appnetguard")
         )
     )
+
+    fun levenshteinDistance(a: String, b: String): Int {
+        if (a == b) return 0
+        if (a.isEmpty()) return b.length
+        if (b.isEmpty()) return a.length
+        val prev = IntArray(b.length + 1) { it }
+        val curr = IntArray(b.length + 1)
+        for (i in 1..a.length) {
+            curr[0] = i
+            for (j in 1..b.length) {
+                val cost = if (a[i - 1] == b[j - 1]) 0 else 1
+                curr[j] = minOf(curr[j - 1] + 1, prev[j] + 1, prev[j - 1] + cost)
+            }
+            System.arraycopy(curr, 0, prev, 0, prev.size)
+        }
+        return prev[b.length]
+    }
+
+    fun isFuzzyMatch(queryNorm: String, candidateNorm: String): Boolean {
+        if (queryNorm.isEmpty() || candidateNorm.isEmpty()) return false
+        if (candidateNorm.contains(queryNorm) || queryNorm.contains(candidateNorm)) return true
+        val maxDist = when {
+            queryNorm.length >= 8 -> 2
+            queryNorm.length >= 5 -> 2
+            else -> 1
+        }
+        return levenshteinDistance(queryNorm, candidateNorm) <= maxDist ||
+            candidateNorm.split(' ').any { word ->
+                word.length >= 4 && levenshteinDistance(queryNorm, word) <= maxDist
+            }
+    }
 
     fun launchByNameOrPackage(context: Context, query: String): Result<String> {
         val raw = query.trim()
@@ -67,12 +113,11 @@ object AppIntegrationHelper {
             }
         }
 
-        // 2) Try Ali's companion apps with diacritic-insensitive Arabic aliases
+        // 2) Try Ali's companion apps with diacritic-insensitive & fuzzy matching
         for (entry in ALI_COMPANION_APPS) {
             val hit = entry.aliases.any { alias ->
-                val aNorm = ArabicTextNormalizer.normalize(alias)
-                qNorm.contains(aNorm) || aNorm.contains(qNorm)
-            } || ArabicTextNormalizer.normalize(entry.labelAr).contains(qNorm)
+                isFuzzyMatch(qNorm, ArabicTextNormalizer.normalize(alias))
+            } || isFuzzyMatch(qNorm, ArabicTextNormalizer.normalize(entry.labelAr))
             if (hit) {
                 for (pkg in entry.packageCandidates) {
                     pm.getLaunchIntentForPackage(pkg)?.let { intent ->
@@ -87,6 +132,7 @@ object AppIntegrationHelper {
         // 3) Fallback: search ALL launcher apps via MAIN/LAUNCHER intent (<queries> enabled)
         val mainIntent = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER)
         val resolveInfos = runCatching { pm.queryIntentActivities(mainIntent, 0) }.getOrDefault(emptyList())
+        // Exact/contains first
         for (ri in resolveInfos) {
             val label = runCatching { ri.loadLabel(pm).toString() }.getOrDefault("")
             val lNorm = ArabicTextNormalizer.normalize(label)
@@ -94,6 +140,20 @@ object AppIntegrationHelper {
             if ((lNorm.isNotEmpty() && (lNorm.contains(qNorm) || qNorm.contains(lNorm))) ||
                 pkg.lowercase().contains(raw.lowercase())
             ) {
+                pm.getLaunchIntentForPackage(pkg)?.let { intent ->
+                    intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                    context.startActivity(intent)
+                    return Result.success("تم فتح $label ✓")
+                }
+            }
+        }
+        // Fuzzy fallback for typos (e.g. "antigam" -> "AntiGem")
+        for (ri in resolveInfos) {
+            val label = runCatching { ri.loadLabel(pm).toString() }.getOrDefault("")
+            val lNorm = ArabicTextNormalizer.normalize(label)
+            val pkg = ri.activityInfo?.packageName ?: continue
+            val pkgTail = pkg.substringAfterLast('.')
+            if (isFuzzyMatch(qNorm, lNorm) || isFuzzyMatch(qNorm, pkgTail.lowercase())) {
                 pm.getLaunchIntentForPackage(pkg)?.let { intent ->
                     intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
                     context.startActivity(intent)

@@ -79,4 +79,11 @@ class LiveAndPhase4Test {
         assertEquals("tc_1", resp.getString("id"))
         assertEquals("battery=80%", resp.getJSONObject("response").getString("result"))
     }
+
+    @Test
+    fun fuzzyMatchesTypoAppNamesLikeAntigam() {
+        assertEquals(1, com.alisalah.mind.data.agent.AppIntegrationHelper.levenshteinDistance("antigam", "antigem"))
+        assertTrue(com.alisalah.mind.data.agent.AppIntegrationHelper.isFuzzyMatch("antigam", "antigem"))
+        assertTrue(com.alisalah.mind.data.agent.AppIntegrationHelper.isFuzzyMatch("محاسبي", "محاسبي ai"))
+    }
 }

@@ -185,6 +185,14 @@ object GeminiLiveProtocol {
                     JSONObject()
                 )
             )
+            put(
+                decl(
+                    "open_app",
+                    "Opens an installed Android app (like محاسبي AI, معرضي, مشغّلي, وِرد, AntiGem) by name or package.",
+                    JSONObject().put("app_name", JSONObject().put("type", "STRING").put("description", "App name")),
+                    listOf("app_name")
+                )
+            )
         }
     }
 
