@@ -41,7 +41,9 @@ object ShellCommandGuard {
         }
 
         val matchesAllowed = ALLOWED_PREFIXES.any { prefix ->
-            lower == prefix || lower.startsWith("$prefix ")
+            lower == prefix || lower.startsWith("$prefix ") ||
+                ((prefix.startsWith("find ") || prefix.startsWith("du ") || prefix.startsWith("wc ")) &&
+                    lower.startsWith("$prefix/"))
         }
         if (!matchesAllowed) {
             return Validation.Blocked("يُسمح فقط بأوامر الفحص والقراءة الآمنة (مثل ls, df, free, uptime, getprop, dumpsys battery, find /sdcard).")
