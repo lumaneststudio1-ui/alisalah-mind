@@ -163,4 +163,40 @@ object AppIntegrationHelper {
         }
         return Result.failure(IllegalStateException("لم أجد تطبيقاً باسم «$query» مثبتاً على الجهاز."))
     }
+
+    private val DIRECT_OPEN_REGEX = Regex(
+        "^(?:من\\s+فضلك\\s+|يا\\s+يزن\\s+)?(?:افتح|شغل|شغّل|افتحلي|افتح\\s+لي)\\s+(?:تطبيق|برنامج|app)?\\s*(.+?)[.!?؟]*$",
+        RegexOption.IGNORE_CASE
+    )
+    private val FAKE_OPEN_APP_JSON_REGEX = Regex(
+        "(?:```(?:json)?\\s*)?\\{\\s*\"type\"\\s*:\\s*\"open_app\"\\s*,\\s*\"(?:app|app_name|package)\"\\s*:\\s*\"([^\"]+)\"\\s*}(?:\\s*```)?",
+        setOf(RegexOption.IGNORE_CASE, RegexOption.DOT_MATCHES_ALL)
+    )
+
+    /**
+     * Extracts app name from short direct commands like "افتح تطبيق antigam" or "افتح محاسبي".
+     */
+    fun extractDirectOpenAppQuery(userMessage: String): String? {
+        val trimmed = userMessage.trim()
+        if (trimmed.length > 60 || trimmed.contains('؟') || trimmed.contains('?')) return null
+        val match = DIRECT_OPEN_REGEX.matchEntire(trimmed) ?: return null
+        val candidate = match.groupValues[1].trim()
+        if (candidate.length < 2) return null
+        // Skip generic pronouns/file references so normal chat/file commands aren't intercepted
+        val norm = ArabicTextNormalizer.normalize(candidate)
+        if (norm in setOf("الكاميرا", "الملف", "الصوره", "الرابط", "الموقع", "ملف", "صوره", "المحادثه", "الاعدادات")) {
+            return null
+        }
+        return candidate
+    }
+
+    /**
+     * Safety net: parses any accidental raw JSON `{"type":"open_app","app":"..."}` emitted by an LLM
+     * when tool calling fell back to text streaming.
+     */
+    fun extractFakeOpenAppJsonTarget(replyText: String): Pair<String, String>? {
+        val match = FAKE_OPEN_APP_JSON_REGEX.find(replyText) ?: return null
+        val target = match.groupValues[1].trim().takeIf { it.isNotBlank() } ?: return null
+        return match.value to target
+    }
 }

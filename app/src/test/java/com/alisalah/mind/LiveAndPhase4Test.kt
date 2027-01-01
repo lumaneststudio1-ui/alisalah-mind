@@ -85,5 +85,11 @@ class LiveAndPhase4Test {
         assertEquals(1, com.alisalah.mind.data.agent.AppIntegrationHelper.levenshteinDistance("antigam", "antigem"))
         assertTrue(com.alisalah.mind.data.agent.AppIntegrationHelper.isFuzzyMatch("antigam", "antigem"))
         assertTrue(com.alisalah.mind.data.agent.AppIntegrationHelper.isFuzzyMatch("محاسبي", "محاسبي ai"))
+        assertEquals("antigam", com.alisalah.mind.data.agent.AppIntegrationHelper.extractDirectOpenAppQuery("افتح تطبيق antigam"))
+        assertEquals("محاسبي", com.alisalah.mind.data.agent.AppIntegrationHelper.extractDirectOpenAppQuery("افتح محاسبي"))
+        val fake = com.alisalah.mind.data.agent.AppIntegrationHelper.extractFakeOpenAppJsonTarget(
+            "أبشر!\n```json\n{\"type\": \"open_app\", \"app\": \"ai.antigem\"}\n```"
+        )
+        assertEquals("ai.antigem", fake?.second)
     }
 }

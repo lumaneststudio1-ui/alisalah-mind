@@ -147,8 +147,10 @@ class AgentToolExecutor(
             }
 
             "open_app" -> {
-                val target = args.optString("app_name", "").trim()
-                AppIntegrationHelper.launchByNameOrPackage(context, target).fold(
+                val target = args.optString("app_name", "").ifBlank { args.optString("app", "") }.trim()
+                kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Main) {
+                    AppIntegrationHelper.launchByNameOrPackage(context, target)
+                }.fold(
                     onSuccess = { ToolExecutionResult(it) },
                     onFailure = { ToolExecutionResult(it.message ?: "تعذر فتح التطبيق") }
                 )

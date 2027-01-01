@@ -13,7 +13,8 @@ object RagPromptBuilder {
         assistantName: String,
         strictMode: Boolean,
         customInstructions: String,
-        nikoEnabled: Boolean = false
+        nikoEnabled: Boolean = false,
+        useAgentTools: Boolean = false
     ): String {
         val name = assistantName.ifBlank { "يزن" }
         return buildString {
@@ -40,7 +41,7 @@ object RagPromptBuilder {
                 append("\nتعليمات إضافية من المستخدم:\n")
                 append(customInstructions.trim())
             }
-            if (nikoEnabled) {
+            if (nikoEnabled && !useAgentTools) {
                 append("\n\n")
                 append(com.alisalah.mind.data.niko.NikoContextBuilder.buildNikoActionInstruction())
             }

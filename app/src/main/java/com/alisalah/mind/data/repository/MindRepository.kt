@@ -11,6 +11,7 @@ import com.alisalah.mind.data.ai.GeminiProvider
 import com.alisalah.mind.data.ai.InlineAttachment
 import com.alisalah.mind.data.agent.AgentToolExecutor
 import com.alisalah.mind.data.agent.AgentToolRegistry
+import com.alisalah.mind.data.agent.AppIntegrationHelper
 import com.alisalah.mind.data.agent.MindAccessibilityService
 import com.alisalah.mind.data.local.ProviderType
 import com.alisalah.mind.data.mcp.McpJsonCodec
@@ -960,7 +961,33 @@ class MindRepository(
             )
         }
 
-        // 1) Hybrid retrieval: Arabic BM25 + complete personal/pinned context on identity queries + Gemini Semantic RRF
+        // 0) Instant zero-latency direct app launch command ("افتح تطبيق antigam", "افتح محاسبي")
+        if (attachments.isEmpty()) {
+            val directApp = AppIntegrationHelper.extractDirectOpenAppQuery(cleanQuestion)
+            if (directApp != null) {
+                val launchRes = withContext(Dispatchers.Main) {
+                    AppIntegrationHelper.launchByNameOrPackage(context, directApp)
+                }
+                if (launchRes.isSuccess) {
+                    val okMsg = launchRes.getOrThrow()
+                    dao.insertMessage(
+                        ChatMessageEntity(
+                            sessionId = sessionId,
+                            role = MessageRole.ASSISTANT,
+                            content = okMsg,
+                            sourcesJson = "[]",
+                            providerUsed = "أداة الجهاز المباشرة",
+                            modelUsed = "open_app",
+                            isOfflineFallback = false,
+                            createdAt = System.currentTimeMillis()
+                        )
+                    )
+                    return@withContext
+                }
+            }
+        }
+
+        // 1) Hybrid Arabic BM25 + complete personal/pinned context on identity queries + Gemini Semantic RRF
         val candidateChunks = if (collectionFilterId != null) {
             dao.getChunksByCollection(collectionFilterId)
         } else {
@@ -1092,15 +1119,17 @@ class MindRepository(
 
         // 5) Autonomous Agent Loop (Gemini Function Calling + Google Search + Auto-Memory + MCP + Screen) + streaming fallback
         val provider = AiProviderFactory.createActive(settings)
+        val useAgentTools = settings.agentModeEnabled && provider is GeminiProvider
         val systemInstruction = RagPromptBuilder.buildSystemInstruction(
             assistantName = settings.assistantName,
             strictMode = strictMode,
             customInstructions = listOf(settings.persona.systemHint, settings.customInstructions)
                 .filter { it.isNotBlank() }.joinToString("\n"),
-            nikoEnabled = settings.nikoEnabled
-        ) + if (settings.agentModeEnabled && settings.providerType == ProviderType.GEMINI) {
-            "\n\nأنت الآن في وضع الوكيل الذاتي المتقدم (Autonomous Agent) ولديك أدوات فعلية على الهاتف:\n" +
-                "- عند طلب المستخدم فتح أي تطبيق (مثل: محاسبي AI، معرضي، مشغّلي، وِرد، AntiGem، واتساب...) استدعِ أداة open_app فوراً باسم التطبيق — لا تقل أبداً إنك لا تستطيع فتح التطبيقات قبل استدعاء open_app!\n" +
+            nikoEnabled = settings.nikoEnabled,
+            useAgentTools = useAgentTools
+        ) + if (useAgentTools) {
+            "\n\nأنت الآن في وضع الوكيل الذاتي المتقدم (Autonomous Agent) ولديك أدوات حقيقية على الهاتف:\n" +
+                "- عند طلب المستخدم فتح أي تطبيق (مثل: محاسبي AI، معرضي، مشغّلي، وِرد، AntiGem، واتساب...) استدعِ أداة open_app فوراً باسم التطبيق — لا تطبع أبداً JSON داخل النص، ولا تقل إنك لا تستطيع فتح التطبيقات قبل استدعاء open_app!\n" +
                 "- عند مشاركة المستخدم معلومة شخصية جديدة أو تصحيح، استدعِ save_memory تلقائياً فوراً دون أن تنتظر منه الطلب.\n" +
                 "- يمكنك البحث في ذاكرتك (search_memory)، فهرس ملفات الهاتف وقراءتها (search_phone_files / read_phone_file)، فحص حالة الجهاز والإشعارات وجهات الاتصال، قراءة الشاشة الحالية (read_current_screen إن كانت مفعّلة)، واستدعاء أدوات MCP المتاحة.\n" +
                 "- عند حاجة المستخدم لإرسال واتساب أو SMS أو اتصال أو منبه أو موعد، استدعِ prepare_phone_action لتظهر له بطاقة تأكيد."
@@ -1140,12 +1169,14 @@ class MindRepository(
                 onAgentStatus(if (turn == 0) "يفكّر ويختار الأدوات..." else "يحلّل نتائج الأدوات...")
                 var res = provider.runAgentTurn(systemInstruction, historySteps, tools)
                 if (res is AiOutcome.Error && includeSearch && res.messageAr.contains("(400)")) {
+                    android.util.Log.w("MindAgent", "turn=$turn combined search failed: ${res.messageAr}, retrying without search")
                     includeSearch = false
                     val retryTools = AgentToolRegistry.buildToolsJson(settings, strictMode, false, a11yEnabled, mcpTools)
                     res = provider.runAgentTurn(systemInstruction, historySteps, retryTools)
                 }
                 when (res) {
                     is AiOutcome.Error -> {
+                        android.util.Log.w("MindAgent", "turn=$turn agent error: ${res.messageAr}")
                         loopError = res.messageAr
                         break
                     }
@@ -1211,11 +1242,22 @@ class MindRepository(
 
         when (resolvedOutcome) {
             is AiOutcome.Success -> {
+                var finalContent = resolvedOutcome.value
+                // Safety net: if an LLM still emitted raw {"type":"open_app","app":"..."} JSON in text, execute it cleanly!
+                val fakeOpen = AppIntegrationHelper.extractFakeOpenAppJsonTarget(finalContent)
+                if (fakeOpen != null) {
+                    val (rawBlock, targetApp) = fakeOpen
+                    val res = withContext(Dispatchers.Main) {
+                        AppIntegrationHelper.launchByNameOrPackage(context, targetApp)
+                    }
+                    val replacement = res.fold(onSuccess = { it }, onFailure = { "⚠️ ${it.message}" })
+                    finalContent = finalContent.replace(rawBlock, replacement).trim()
+                }
                 dao.insertMessage(
                     ChatMessageEntity(
                         sessionId = sessionId,
                         role = MessageRole.ASSISTANT,
-                        content = resolvedOutcome.value,
+                        content = finalContent,
                         sourcesJson = sourcesJson,
                         providerUsed = provider.displayNameAr,
                         modelUsed = provider.modelName,

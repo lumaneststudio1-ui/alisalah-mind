@@ -218,9 +218,8 @@ object AgentToolRegistry {
     }
 
     private fun fn(name: String, description: String, props: JSONObject, required: List<String>): JSONObject {
-        val params = JSONObject()
-            .put("type", "object")
-            .put("properties", props)
+        val params = JSONObject().put("type", "object")
+        if (props.length() > 0) params.put("properties", props)
         if (required.isNotEmpty()) params.put("required", JSONArray(required))
         return JSONObject()
             .put("type", "function")
