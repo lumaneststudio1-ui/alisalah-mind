@@ -23,8 +23,13 @@ import androidx.core.app.NotificationCompat
 import androidx.core.content.ContextCompat
 import com.alisalah.mind.MainActivity
 import com.alisalah.mind.MindApp
+import com.alisalah.mind.data.ai.AiOutcome
+import com.alisalah.mind.data.ai.GeminiResponseParser
+import com.alisalah.mind.data.ai.GeminiTtsClient
+import com.alisalah.mind.data.local.VoiceEngine
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -32,6 +37,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
 import java.util.Locale
+import java.util.concurrent.atomic.AtomicBoolean
 
 class NikoVoiceService : Service() {
 
@@ -42,6 +48,8 @@ class NikoVoiceService : Service() {
     private var tts: TextToSpeech? = null
     private var ttsReady = false
     private var wakeLock: PowerManager.WakeLock? = null
+    private var activeTtsJob: Job? = null
+    private var activeTtsCancel = AtomicBoolean(false)
 
     private var isPaused = false
     private var isSpeaking = false
@@ -66,12 +74,14 @@ class NikoVoiceService : Service() {
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         when (intent?.action) {
             ACTION_STOP -> {
+                cancelActiveSpeech()
                 stopSelf()
                 return START_NOT_STICKY
             }
             ACTION_TOGGLE_PAUSE -> {
                 isPaused = !isPaused
                 if (isPaused) {
+                    cancelActiveSpeech()
                     stopRecognizer()
                     _statusText.value = "موقوف مؤقتاً"
                     updateNotification("موقوف مؤقتاً — اضغط للاستئناف")
@@ -129,24 +139,55 @@ class NikoVoiceService : Service() {
         }
     }
 
+    private fun cancelActiveSpeech() {
+        activeTtsCancel.set(true)
+        activeTtsJob?.cancel()
+        activeTtsJob = null
+        runCatching { tts?.stop() }
+        isSpeaking = false
+    }
+
     private fun speak(text: String, utteranceId: String) {
-        if (!ttsReady) {
-            onSpeechFinished(utteranceId)
-            return
-        }
-        stopRecognizer()
-        isSpeaking = true
-        val clean = text
-            .replace(Regex("```[\\s\\S]*?```"), " مقطع برمجي. ")
-            .replace(Regex("\\[مصدر\\s*\\d+]"), "")
-            .replace(Regex("[*_`#]"), "")
-            .trim()
-            .take(1200)
+        cancelActiveSpeech()
+        val clean = GeminiResponseParser.cleanTextForSpeech(text, maxChars = 1400)
         if (clean.isEmpty()) {
             onSpeechFinished(utteranceId)
             return
         }
-        tts?.speak(clean, TextToSpeech.QUEUE_FLUSH, null, utteranceId)
+
+        val settings = (application as MindApp).settingsStore.load()
+        val modelId = settings.voiceEngine.modelId
+        stopRecognizer()
+        isSpeaking = true
+
+        if (settings.voiceEngine != VoiceEngine.DEVICE && modelId != null && settings.geminiApiKey.isNotBlank()) {
+            val cancelFlag = AtomicBoolean(false)
+            activeTtsCancel = cancelFlag
+            activeTtsJob = serviceScope.launch {
+                val (outcome, playedAny) = GeminiTtsClient.streamAndPlay(
+                    apiKey = settings.geminiApiKey,
+                    modelName = modelId,
+                    text = clean,
+                    voiceName = settings.geminiTtsVoice,
+                    style = settings.geminiTtsStyle,
+                    cancelled = cancelFlag
+                )
+                if (cancelFlag.get()) return@launch
+                if (outcome is AiOutcome.Error && !playedAny && settings.voiceFallbackToDevice && ttsReady) {
+                    mainHandler.post {
+                        if (!cancelFlag.get()) {
+                            tts?.speak(clean, TextToSpeech.QUEUE_FLUSH, null, utteranceId)
+                        }
+                    }
+                } else {
+                    onSpeechFinished(utteranceId)
+                }
+            }
+        } else if (ttsReady) {
+            tts?.speak(clean, TextToSpeech.QUEUE_FLUSH, null, utteranceId)
+        } else {
+            onSpeechFinished(utteranceId)
+        }
     }
 
     private fun startListeningCycle() {
@@ -417,6 +458,7 @@ class NikoVoiceService : Service() {
     override fun onDestroy() {
         destroyed = true
         mainHandler.removeCallbacksAndMessages(null)
+        cancelActiveSpeech()
         stopRecognizer()
         runCatching { tts?.stop() }
         runCatching { tts?.shutdown() }

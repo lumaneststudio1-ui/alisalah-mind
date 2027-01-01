@@ -66,4 +66,59 @@ class GeminiResponseParserTest {
         assertEquals("كلمة", GeminiResponseParser.extractOpenAiSseDelta(line))
         assertEquals(null, GeminiResponseParser.extractOpenAiSseDelta("[DONE]"))
     }
+
+    @Test
+    fun extractsGeminiTtsAudioFromUnaryAndSse() {
+        val unary = """
+            {"steps":[{"type":"model_output","content":[{"type":"audio","mime_type":"audio/wav","data":"UklGRg=="}]}]}
+        """.trimIndent()
+        assertEquals("UklGRg==", GeminiResponseParser.extractOutputAudioBase64(unary))
+
+        val sseStart = """
+            {"event_type":"step.start","step":{"type":"model_output","content":[{"type":"audio","data":"AAAA"}]}}
+        """.trimIndent()
+        val sseDelta = """
+            {"event_type":"step.delta","delta":{"type":"audio","data":"BBBB"}}
+        """.trimIndent()
+        assertEquals("AAAA", GeminiResponseParser.extractGeminiSseAudioBase64("step.start", sseStart))
+        assertEquals("BBBB", GeminiResponseParser.extractGeminiSseAudioBase64("step.delta", sseDelta))
+    }
+
+    @Test
+    fun cleansMarkdownAndActionsForNaturalSpeech() {
+        val raw = "**أهلاً** بك [مصدر 1] https://example.com <niko_action>{\"type\":\"alarm\"}</niko_action> ```kotlin\nprintln()\n```"
+        val clean = GeminiResponseParser.cleanTextForSpeech(raw)
+        assertEquals("أهلاً بك مقطع برمجي.", clean)
+    }
+
+    @Test
+    fun alignsOddPcmChunksAcrossBoundaries() {
+        val (first, carry) = GeminiResponseParser.alignEvenPcmBytes(null, byteArrayOf(1, 2, 3))
+        assertEquals(2, first.size)
+        assertEquals(3.toByte(), carry)
+        val (second, carry2) = GeminiResponseParser.alignEvenPcmBytes(carry, byteArrayOf(4, 5, 6))
+        assertEquals(4, second.size)
+        assertEquals(3.toByte(), second[0])
+        assertEquals(6.toByte(), second[3])
+        assertEquals(null, carry2)
+    }
+
+    @Test
+    fun parsesMinimalWavHeaderAndSampleRate() {
+        val header = ByteArray(44)
+        "RIFF".toByteArray().copyInto(header, 0)
+        "WAVE".toByteArray().copyInto(header, 8)
+        "fmt ".toByteArray().copyInto(header, 12)
+        header[16] = 16 // fmt chunk size LE
+        // 24000 Hz = 0x00005DC0
+        header[24] = 0xC0.toByte()
+        header[25] = 0x5D.toByte()
+        "data".toByteArray().copyInto(header, 36)
+        header[40] = 4 // data size = 4 bytes
+        val wav = header + byteArrayOf(10, 20, 30, 40)
+        val (sr, pcm) = GeminiResponseParser.parseWavPcm(wav)
+        assertEquals(24_000, sr)
+        assertEquals(4, pcm.size)
+        assertEquals(10.toByte(), pcm[0])
+    }
 }

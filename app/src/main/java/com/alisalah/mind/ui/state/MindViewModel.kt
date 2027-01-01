@@ -7,6 +7,9 @@ import androidx.lifecycle.viewModelScope
 import com.alisalah.mind.MindApp
 import com.alisalah.mind.data.ai.AiOutcome
 import com.alisalah.mind.data.ai.AiProviderFactory
+import com.alisalah.mind.data.ai.GeminiTtsClient
+import com.alisalah.mind.data.local.VoiceEngine
+import java.util.concurrent.atomic.AtomicBoolean
 import com.alisalah.mind.data.backup.BackupManager
 import com.alisalah.mind.data.local.AppSettingsState
 import com.alisalah.mind.data.local.CapturedEventEntity
@@ -84,6 +87,11 @@ class MindViewModel(application: Application) : AndroidViewModel(application) {
 
     private val _connectionTestStatus = MutableStateFlow<String?>(null)
     val connectionTestStatus: StateFlow<String?> = _connectionTestStatus.asStateFlow()
+
+    private val _isPreviewingVoice = MutableStateFlow(false)
+    val isPreviewingVoice: StateFlow<Boolean> = _isPreviewingVoice.asStateFlow()
+    private var voicePreviewJob: Job? = null
+    private var voicePreviewCancel = AtomicBoolean(false)
 
     private val _activeSessionId = MutableStateFlow<Long?>(null)
     val activeSessionId: StateFlow<Long?> = _activeSessionId.asStateFlow()
@@ -602,6 +610,113 @@ class MindViewModel(application: Application) : AndroidViewModel(application) {
                 is AiOutcome.Error -> "⚠ ${res.messageAr}"
             }
         }
+    }
+
+    fun previewVoice(targetSettings: AppSettingsState = _settings.value) {
+        stopVoicePreview()
+        val modelId = targetSettings.voiceEngine.modelId
+        if (targetSettings.voiceEngine == VoiceEngine.DEVICE || modelId == null) {
+            showToast("اختر محرك Gemini 3.8 TTS أولاً لتجربة الصوت البشري")
+            return
+        }
+        if (targetSettings.geminiApiKey.isBlank()) {
+            showToast("أضف مفتاح Gemini API أولاً لتجربة الصوت")
+            return
+        }
+        val cancelFlag = AtomicBoolean(false)
+        voicePreviewCancel = cancelFlag
+        _isPreviewingVoice.value = true
+        val sampleName = targetSettings.assistantName.ifBlank { "يزن" }
+        val userNamePart = targetSettings.userName.trim().takeIf { it.isNotBlank() }?.let { " يا $it" }.orEmpty()
+        val sampleText = "أهلاً$userNamePart، أنا $sampleName. هذا هو صوتي الجديد بعد تفعيل Gemini 3.8 TTS. كيف أقدر أساعدك اليوم؟"
+        voicePreviewJob = viewModelScope.launch {
+            try {
+                val (res, _) = GeminiTtsClient.streamAndPlay(
+                    apiKey = targetSettings.geminiApiKey,
+                    modelName = modelId,
+                    text = sampleText,
+                    voiceName = targetSettings.geminiTtsVoice,
+                    style = targetSettings.geminiTtsStyle,
+                    cancelled = cancelFlag
+                )
+                if (!cancelFlag.get() && res is AiOutcome.Error) {
+                    showToast(res.messageAr)
+                }
+            } finally {
+                if (voicePreviewCancel === cancelFlag) {
+                    _isPreviewingVoice.value = false
+                }
+            }
+        }
+    }
+
+    fun stopVoicePreview() {
+        voicePreviewCancel.set(true)
+        voicePreviewJob?.cancel()
+        voicePreviewJob = null
+        _isPreviewingVoice.value = false
+    }
+
+    fun designCustomVoice(displayName: String, description: String, gender: String) {
+        val current = _settings.value
+        if (current.geminiApiKey.isBlank()) {
+            showToast("أضف مفتاح Gemini API أولاً لتصميم الصوت")
+            return
+        }
+        if (description.isBlank()) {
+            showToast("اكتب وصف الصوت الذي تريده أولاً")
+            return
+        }
+        viewModelScope.launch {
+            _isBusy.value = true
+            try {
+                when (
+                    val res = GeminiTtsClient.designVoice(
+                        apiKey = current.geminiApiKey,
+                        displayName = displayName.ifBlank { "Yazan Custom Voice" },
+                        description = description,
+                        gender = gender,
+                        languageCode = "ar"
+                    )
+                ) {
+                    is AiOutcome.Error -> showToast(res.messageAr)
+                    is AiOutcome.Success -> {
+                        val designed = res.value
+                        val updated = current.copy(
+                            voiceEngine = if (current.voiceEngine == VoiceEngine.DEVICE) {
+                                VoiceEngine.GEMINI_FLASH
+                            } else current.voiceEngine,
+                            geminiTtsVoice = designed.voiceId
+                        )
+                        updateSettings(updated)
+                        showToast("تم تصميم وحفظ صوت «${designed.displayName}» ✓")
+                        val sample = designed.sampleWavBase64
+                        if (!sample.isNullOrBlank()) {
+                            stopVoicePreview()
+                            val cancelFlag = AtomicBoolean(false)
+                            voicePreviewCancel = cancelFlag
+                            _isPreviewingVoice.value = true
+                            voicePreviewJob = viewModelScope.launch {
+                                try {
+                                    GeminiTtsClient.playWavBase64(sample, cancelFlag)
+                                } finally {
+                                    if (voicePreviewCancel === cancelFlag) {
+                                        _isPreviewingVoice.value = false
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            } finally {
+                _isBusy.value = false
+            }
+        }
+    }
+
+    override fun onCleared() {
+        stopVoicePreview()
+        super.onCleared()
     }
 
     fun exportBackup(uri: Uri) {

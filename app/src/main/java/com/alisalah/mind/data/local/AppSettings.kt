@@ -15,6 +15,12 @@ enum class ProviderType(val id: String, val labelAr: String) {
     OPENAI_COMPATIBLE("openai_compat", "OpenRouter / OpenAI / محلي")
 }
 
+enum class VoiceEngine(val id: String, val labelAr: String, val modelId: String?) {
+    DEVICE("device", "صوت الهاتف (بدون نت)", null),
+    GEMINI_LITE("gemini_lite", "Gemini 3.8 Flash-Lite (سريع)", "gemini-3.8-flash-lite-tts"),
+    GEMINI_FLASH("gemini_flash", "Gemini 3.8 Flash (أعلى جودة)", "gemini-3.8-flash-tts")
+}
+
 data class AppSettingsState(
     val providerType: ProviderType = ProviderType.GEMINI,
     val geminiApiKey: String = "",
@@ -40,8 +46,15 @@ data class AppSettingsState(
     val alwaysOnVoiceEnabled: Boolean = false,
     val wakeWords: String = "يا يزن, يزن, يا عقلي, عقلي",
     val voiceAutoSpeakReply: Boolean = true,
-    val voiceStartOnBoot: Boolean = false
+    val voiceStartOnBoot: Boolean = false,
+    // Human-like TTS (Gemini 3.8 TTS + fallback)
+    val voiceEngine: VoiceEngine = VoiceEngine.GEMINI_LITE,
+    val geminiTtsVoice: String = DEFAULT_TTS_VOICE,
+    val geminiTtsStyle: String = DEFAULT_TTS_STYLE,
+    val voiceFallbackToDevice: Boolean = true
 ) {
+    val canUseGeminiTts: Boolean
+        get() = voiceEngine != VoiceEngine.DEVICE && geminiApiKey.isNotBlank()
     val activeApiKey: String
         get() = when (providerType) {
             ProviderType.GEMINI -> geminiApiKey
@@ -71,11 +84,25 @@ data class AppSettingsState(
         const val DEFAULT_GEMINI_MODEL = "gemini-3.5-flash-lite"
         const val DEFAULT_OPENAI_BASE_URL = "https://openrouter.ai/api/v1"
         const val DEFAULT_OPENAI_MODEL = "google/gemini-2.5-flash"
+        const val DEFAULT_TTS_VOICE = "Orus"
+        const val DEFAULT_TTS_STYLE = "warm, calm, natural Arabic friend, clear conversational pace"
 
         val RECOMMENDED_GEMINI_MODELS = listOf(
             "gemini-3.5-flash-lite" to "سريع واقتصادي (موصى به)",
             "gemini-3.8-flash" to "ذكي ومتوازن للمهام المعقدة",
             "gemini-3.1-flash-lite" to "الأخف والأسرع"
+        )
+
+        val RECOMMENDED_TTS_VOICES = listOf(
+            "Orus" to "هادئ وواضح (رجالي)",
+            "Achird" to "ودّي ودافئ (رجالي)",
+            "Charon" to "عميق ومعلوماتي (رجالي)",
+            "Puck" to "نشيط وحيوي (رجالي)",
+            "Alnilam" to "واثق وحازم (رجالي)",
+            "Rasalgethi" to "رزين ومفسّر (رجالي)",
+            "Sulafat" to "دافئ وناعم",
+            "Kore" to "واضح ومتزن (نسائي)",
+            "Aoede" to "خفيف وسلس (نسائي)"
         )
     }
 }
@@ -89,6 +116,8 @@ class AppSettingsStore(context: Context) {
         val provider = ProviderType.entries.firstOrNull { it.id == providerId } ?: ProviderType.GEMINI
         val themeName = prefs.getString(KEY_THEME, ThemeMode.DARK.name)
         val theme = ThemeMode.entries.firstOrNull { it.name == themeName } ?: ThemeMode.DARK
+        val voiceEngineId = prefs.getString(KEY_VOICE_ENGINE, VoiceEngine.GEMINI_LITE.id)
+        val voiceEngine = VoiceEngine.entries.firstOrNull { it.id == voiceEngineId } ?: VoiceEngine.GEMINI_LITE
 
         val geminiEnc = prefs.getString(KEY_GEMINI_API_KEY_ENC, "").orEmpty()
         val rawAssistantName = prefs.getString(KEY_ASSISTANT_NAME, "يزن").orEmpty().ifBlank { "يزن" }
@@ -127,7 +156,13 @@ class AppSettingsStore(context: Context) {
             alwaysOnVoiceEnabled = prefs.getBoolean(KEY_VOICE_24H, false),
             wakeWords = migratedWakeWords,
             voiceAutoSpeakReply = prefs.getBoolean(KEY_VOICE_AUTO_SPEAK, true),
-            voiceStartOnBoot = prefs.getBoolean(KEY_VOICE_BOOT, false)
+            voiceStartOnBoot = prefs.getBoolean(KEY_VOICE_BOOT, false),
+            voiceEngine = voiceEngine,
+            geminiTtsVoice = prefs.getString(KEY_GEMINI_TTS_VOICE, AppSettingsState.DEFAULT_TTS_VOICE)
+                .orEmpty().ifBlank { AppSettingsState.DEFAULT_TTS_VOICE },
+            geminiTtsStyle = prefs.getString(KEY_GEMINI_TTS_STYLE, AppSettingsState.DEFAULT_TTS_STYLE)
+                .orEmpty(),
+            voiceFallbackToDevice = prefs.getBoolean(KEY_VOICE_FALLBACK_DEVICE, true)
         )
     }
 
@@ -156,6 +191,10 @@ class AppSettingsStore(context: Context) {
             .putString(KEY_WAKE_WORDS, state.wakeWords.trim().ifBlank { "يا يزن, يزن, يا عقلي, عقلي" })
             .putBoolean(KEY_VOICE_AUTO_SPEAK, state.voiceAutoSpeakReply)
             .putBoolean(KEY_VOICE_BOOT, state.voiceStartOnBoot)
+            .putString(KEY_VOICE_ENGINE, state.voiceEngine.id)
+            .putString(KEY_GEMINI_TTS_VOICE, state.geminiTtsVoice.trim().ifBlank { AppSettingsState.DEFAULT_TTS_VOICE })
+            .putString(KEY_GEMINI_TTS_STYLE, state.geminiTtsStyle.trim())
+            .putBoolean(KEY_VOICE_FALLBACK_DEVICE, state.voiceFallbackToDevice)
             .apply()
     }
 
@@ -184,5 +223,9 @@ class AppSettingsStore(context: Context) {
         private const val KEY_WAKE_WORDS = "voice_wake_words"
         private const val KEY_VOICE_AUTO_SPEAK = "voice_auto_speak"
         private const val KEY_VOICE_BOOT = "voice_start_on_boot"
+        private const val KEY_VOICE_ENGINE = "voice_engine"
+        private const val KEY_GEMINI_TTS_VOICE = "gemini_tts_voice"
+        private const val KEY_GEMINI_TTS_STYLE = "gemini_tts_style"
+        private const val KEY_VOICE_FALLBACK_DEVICE = "voice_fallback_device"
     }
 }

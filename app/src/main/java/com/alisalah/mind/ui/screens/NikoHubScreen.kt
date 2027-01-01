@@ -118,6 +118,7 @@ fun NikoHubScreen(
     onIndexFullStorage: () -> Unit,
     onSearchCatalog: (String) -> Unit,
     onScanRootFolder: (String) -> Unit,
+    onOpenSettings: () -> Unit,
     onToast: (String) -> Unit
 ) {
     val context = LocalContext.current
@@ -356,7 +357,31 @@ fun NikoHubScreen(
                         onCheckedChange = { onSaveSettings(settings.copy(voiceStartOnBoot = it)) }
                     )
                 }
-                Spacer(Modifier.height(12.dp))
+                Spacer(Modifier.height(10.dp))
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clickable(onClick = onOpenSettings)
+                        .padding(vertical = 4.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        "محرّك الصوت: ${settings.voiceEngine.labelAr}" +
+                            if (settings.voiceEngine.modelId != null) " • ${settings.geminiTtsVoice}" else "",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f)
+                    )
+                    Spacer(Modifier.width(8.dp))
+                    Text(
+                        "تغيير / معاينة",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = OneUiBlue
+                    )
+                }
+                Spacer(Modifier.height(8.dp))
                 OneUiPillButton(
                     text = if (ignoringBattery) "البطارية مستثناة (ممتاز للعمل 24 ساعة ✓)" else "استثناء من توفير البطارية",
                     leadingIcon = Icons.Rounded.BatteryChargingFull,

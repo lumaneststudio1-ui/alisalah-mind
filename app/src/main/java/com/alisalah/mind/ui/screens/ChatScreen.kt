@@ -150,10 +150,15 @@ fun ChatScreen(
     val listState = rememberLazyListState()
 
     val tts = remember {
-        MindTtsManager(context) { speaking, id ->
-            speakingMsgId = if (speaking) id else null
-        }
+        MindTtsManager(
+            context = context,
+            onSpeakingChanged = { speaking, id ->
+                speakingMsgId = if (speaking) id else null
+            },
+            onInfo = { msg -> onVoiceError(msg) }
+        )
     }
+    LaunchedEffect(settings) { tts.updateSettings(settings) }
     DisposableEffect(Unit) { onDispose { tts.release() } }
 
     val voiceLauncher = rememberLauncherForActivityResult(

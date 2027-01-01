@@ -61,6 +61,130 @@ object GeminiResponseParser {
     }
 
     /**
+     * Extracts base64 audio from a unary Gemini Interactions API TTS response.
+     */
+    fun extractOutputAudioBase64(rawResponseJson: String): String? {
+        val root = runCatching { JSONObject(rawResponseJson) }.getOrNull() ?: return null
+        val steps = root.optJSONArray("steps") ?: return null
+        for (i in steps.length() - 1 downTo 0) {
+            val step = steps.optJSONObject(i) ?: continue
+            if (step.optString("type") != "model_output") continue
+            val content = step.optJSONArray("content") ?: continue
+            for (j in content.length() - 1 downTo 0) {
+                val item = content.optJSONObject(j) ?: continue
+                if (item.optString("type") == "audio") {
+                    val data = item.optString("data", "")
+                    if (data.isNotBlank()) return data
+                }
+            }
+        }
+        return null
+    }
+
+    /**
+     * Extracts base64 PCM audio chunk from a Gemini Interactions TTS SSE payload.
+     */
+    fun extractGeminiSseAudioBase64(eventType: String?, dataJson: String): String? {
+        val trimmed = dataJson.trim()
+        if (trimmed.isEmpty() || trimmed == "[DONE]") return null
+        val root = runCatching { JSONObject(trimmed) }.getOrNull() ?: return null
+        val resolvedType = root.optString("event_type").ifBlank { eventType.orEmpty() }
+        return when (resolvedType) {
+            "step.delta" -> {
+                val delta = root.optJSONObject("delta") ?: return null
+                if (delta.optString("type") == "audio") {
+                    delta.optString("data", "").takeIf { it.isNotEmpty() }
+                } else null
+            }
+            "step.start" -> {
+                val step = root.optJSONObject("step") ?: return null
+                if (step.optString("type") != "model_output") return null
+                val content = step.optJSONArray("content") ?: return null
+                for (i in 0 until content.length()) {
+                    val item = content.optJSONObject(i) ?: continue
+                    if (item.optString("type") == "audio") {
+                        val d = item.optString("data", "")
+                        if (d.isNotEmpty()) return d
+                    }
+                }
+                null
+            }
+            else -> null
+        }
+    }
+
+    /**
+     * Cleans Markdown, citations, action tags, and raw URLs so TTS sounds natural.
+     */
+    fun cleanTextForSpeech(rawText: String, maxChars: Int = 2500): String {
+        return rawText
+            .replace(Regex("<niko_action>[\\s\\S]*?</niko_action>", RegexOption.IGNORE_CASE), "")
+            .replace(Regex("```[\\s\\S]*?```"), " مقطع برمجي. ")
+            .replace(Regex("\\[مصدر\\s*\\d+]"), "")
+            .replace(Regex("https?://\\S+"), "")
+            .replace(Regex("[*_`#>|~]+"), " ")
+            .replace(Regex("\\s+"), " ")
+            .trim()
+            .take(maxChars)
+    }
+
+    /**
+     * Ensures 16-bit PCM byte chunks written to AudioTrack are always even-length (2-byte aligned).
+     */
+    fun alignEvenPcmBytes(carryByte: Byte?, chunk: ByteArray): Pair<ByteArray, Byte?> {
+        if (chunk.isEmpty()) return ByteArray(0) to carryByte
+        val merged = if (carryByte != null) {
+            ByteArray(chunk.size + 1).also {
+                it[0] = carryByte
+                System.arraycopy(chunk, 0, it, 1, chunk.size)
+            }
+        } else chunk
+        return if (merged.size % 2 == 0) {
+            merged to null
+        } else {
+            merged.copyOf(merged.size - 1) to merged.last()
+        }
+    }
+
+    /**
+     * Parses WAV RIFF header to return sample rate (Hz) and raw PCM payload bytes.
+     */
+    fun parseWavPcm(wavBytes: ByteArray): Pair<Int, ByteArray> {
+        if (wavBytes.size <= 44 ||
+            wavBytes[0] != 'R'.code.toByte() ||
+            wavBytes[1] != 'I'.code.toByte() ||
+            wavBytes[2] != 'F'.code.toByte() ||
+            wavBytes[3] != 'F'.code.toByte()
+        ) {
+            return 24_000 to wavBytes
+        }
+        var sampleRate = 24_000
+        var offset = 12
+        while (offset + 8 <= wavBytes.size) {
+            val chunkId = String(wavBytes, offset, 4, Charsets.US_ASCII)
+            val chunkSize = readLeInt32(wavBytes, offset + 4)
+            val dataStart = offset + 8
+            if (chunkSize < 0) break
+            if (chunkId == "fmt " && dataStart + 8 <= wavBytes.size) {
+                sampleRate = readLeInt32(wavBytes, dataStart + 4).takeIf { it in 8_000..96_000 } ?: 24_000
+            } else if (chunkId == "data" && dataStart <= wavBytes.size) {
+                val end = (dataStart + chunkSize).coerceAtMost(wavBytes.size)
+                return sampleRate to wavBytes.copyOfRange(dataStart, end)
+            }
+            val padded = if (chunkSize % 2 == 1) chunkSize + 1 else chunkSize
+            offset = dataStart + padded
+        }
+        return sampleRate to wavBytes.copyOfRange(44, wavBytes.size)
+    }
+
+    private fun readLeInt32(bytes: ByteArray, offset: Int): Int {
+        return (bytes[offset].toInt() and 0xFF) or
+            ((bytes[offset + 1].toInt() and 0xFF) shl 8) or
+            ((bytes[offset + 2].toInt() and 0xFF) shl 16) or
+            ((bytes[offset + 3].toInt() and 0xFF) shl 24)
+    }
+
+    /**
      * Extracts text delta from an OpenAI-compatible SSE `data:` JSON line.
      */
     fun extractOpenAiSseDelta(dataJson: String): String? {

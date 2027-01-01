@@ -163,6 +163,7 @@ private fun MindRootScaffold(vm: MindViewModel, isDark: Boolean) {
     val isBusy by vm.isBusy.collectAsState()
     val toastMessage by vm.toastMessage.collectAsState()
     val connectionTestStatus by vm.connectionTestStatus.collectAsState()
+    val isPreviewingVoice by vm.isPreviewingVoice.collectAsState()
     val openedItem by vm.openedItem.collectAsState()
     val people by vm.people.collectAsState()
     val recentEvents by vm.recentEvents.collectAsState()
@@ -545,6 +546,7 @@ private fun MindRootScaffold(vm: MindViewModel, isDark: Boolean) {
                                     onIndexFullStorage = vm::indexFullStorageCatalog,
                                     onSearchCatalog = vm::searchCatalog,
                                     onScanRootFolder = vm::scanRootFolder,
+                                    onOpenSettings = { vm.selectTab(MainTab.SETTINGS) },
                                     onToast = vm::showToast
                                 )
                             }
@@ -578,8 +580,12 @@ private fun MindRootScaffold(vm: MindViewModel, isDark: Boolean) {
                                     settings = settings,
                                     stats = vaultStats,
                                     connectionTestStatus = connectionTestStatus,
+                                    isPreviewingVoice = isPreviewingVoice,
                                     onSaveSettings = vm::updateSettings,
                                     onTestConnection = vm::testAiConnection,
+                                    onPreviewVoice = vm::previewVoice,
+                                    onStopVoicePreview = vm::stopVoicePreview,
+                                    onDesignVoice = vm::designCustomVoice,
                                     onProcessPending = vm::processAllPending,
                                     onExportBackup = {
                                         val stamp = SimpleDateFormat("yyyyMMdd_HHmm", Locale.US).format(Date())
