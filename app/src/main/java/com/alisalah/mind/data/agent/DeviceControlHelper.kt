@@ -268,13 +268,13 @@ object DeviceControlHelper {
         // Global navigation
         when (norm) {
             "ارجع", "ارجع للخلف", "عوده", "رجوع", "back" -> return DirectDeviceAction.Navigate("back")
-            "الرئيسيه", "الشاشه الرئيسيه", "الهوم", "home" -> return DirectDeviceAction.Navigate("home")
+            "الرييسيه", "الشاشه الرييسيه", "الرئيسيه", "الشاشه الرئيسيه", "الهوم", "home" -> return DirectDeviceAction.Navigate("home")
             "التطبيقات الاخيره", "الحديثه", "المفتوحه", "recents" -> return DirectDeviceAction.Navigate("recents")
             "افتح الاشعارات", "ستاره الاشعارات", "الاشعارات", "notifications" -> return DirectDeviceAction.Navigate("notifications")
             "الاعدادات السريعه", "الستاره السريعه", "quick settings" -> return DirectDeviceAction.Navigate("quick_settings")
             "اقفل الشاشه", "قفل الشاشه", "lock screen" -> return DirectDeviceAction.Navigate("lock_screen")
             "لقطه شاشه", "خذ لقطه شاشه", "سكرين شوت", "screenshot" -> return DirectDeviceAction.Navigate("screenshot")
-            "قائمه الطاقه", "power menu" -> return DirectDeviceAction.Navigate("power_dialog")
+            "قايمه الطاقه", "قائمه الطاقه", "power menu" -> return DirectDeviceAction.Navigate("power_dialog")
         }
 
         // Scroll
